@@ -3,6 +3,7 @@
 Used by text, voice and quick-expense input so the three stay identical.
 """
 
+import asyncio
 import logging
 from contextlib import nullcontext
 from typing import Optional
@@ -30,12 +31,19 @@ async def save_expense(
     source: ExpenseSource,
     raw_input: str = "",
     tracer: Optional[object] = None,
+    budget_alert_tasks: Optional[list[asyncio.Task]] = None,
 ) -> tuple[ExpenseRecord, str, InlineKeyboardMarkup]:
     """Convert, store and announce one expense.
 
     Returns the saved record plus the confirmation text (Markdown v1) and its
     inline keyboard; the caller decides whether to send a new message or edit
     a "Parsing…" placeholder.
+
+    budget_alert_tasks: if a list is given, the budget alert check is started
+    in the background and its task appended to the list, so the caller can
+    show the confirmation card meanwhile. The caller MUST then
+    ``await finish_budget_alerts(budget_alert_tasks)`` before returning, so
+    the alert is never lost.
     """
     from handlers.budget_alerts import check_and_send_budget_alert
 
@@ -73,7 +81,12 @@ async def save_expense(
         storage.append_transaction(user.spreadsheet_id, record)
     context.user_data["last_expense"] = {"record": record}
 
-    await check_and_send_budget_alert(context.bot, user, record, storage)
+    if budget_alert_tasks is not None:
+        budget_alert_tasks.append(
+            asyncio.create_task(check_and_send_budget_alert(context.bot, user, record, storage))
+        )
+    else:
+        await check_and_send_budget_alert(context.bot, user, record, storage)
 
     text, keyboard = render_card(record, user, trip.label() if trip else "")
     return record, text, keyboard
@@ -160,3 +173,12 @@ async def update_expense_amount(
             context.bot, user, updated.model_copy(update={"amount_base": increase}), storage
         )
     return updated
+
+
+
+async def finish_budget_alerts(tasks: list[asyncio.Task]) -> None:
+    """Await budget alert checks started via save_expense(budget_alert_tasks=...)."""
+    if tasks:
+        # check_and_send_budget_alert swallows its own errors.
+        await asyncio.gather(*tasks, return_exceptions=True)
+        tasks.clear()

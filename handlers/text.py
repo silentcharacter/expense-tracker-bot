@@ -1,5 +1,6 @@
 """Text message handler: plain text → Gemini → Expense confirmation."""
 
+import asyncio
 import logging
 import re
 
@@ -8,7 +9,12 @@ from telegram.ext import ContextTypes
 
 from models.expense import ExpenseSource
 from handlers.callbacks import AWAITING_EDIT_AMOUNT
-from handlers.expense_saving import render_card, save_expense, update_expense_amount
+from handlers.expense_saving import (
+    finish_budget_alerts,
+    render_card,
+    save_expense,
+    update_expense_amount,
+)
 from services.tracing import RequestTracer
 from handlers.trips import AWAITING_TRIP_NAME, handle_trip_name_input
 from handlers import quick
@@ -78,38 +84,62 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         with tracer.step("categories_fetch"):
             categories = sheets.get_categories(user.spreadsheet_id)
 
+        # The "Parsing…" placeholder is sent concurrently with the Gemini parse
+        # instead of blocking it.
+        status_task = asyncio.create_task(message.reply_text("Parsing…"))
+
+        async def show_status(text: str, **kwargs) -> None:
+            """Edit the placeholder; fall back to a new reply if it could not be sent."""
+            try:
+                status_msg = await status_task
+            except Exception as exc:
+                logger.warning("Could not send parsing placeholder for user %s: %s", tg_user.id, exc)
+                await message.reply_text(text, **kwargs)
+                return
+            await status_msg.edit_text(text, **kwargs)
+
         # ── Parse with Gemini ───────────────────────────────────────────────
-        status_msg = await message.reply_text("Parsing…")
         try:
             with tracer.step("gemini_parse"):
                 expense = await gemini.parse_text(text, user.default_currency, categories)
         except Exception as exc:
             logger.exception("Gemini text parsing failed for user %s: %s", tg_user.id, exc)
-            await status_msg.edit_text(
+            await show_status(
                 "Sorry, I couldn't parse that expense. "
                 "Try: `350 baht taxi grab`",
                 parse_mode="Markdown",
             )
             return
 
-        record, confirmation, keyboard = await save_expense(
-            context,
-            user,
-            amount=expense.amount,
-            currency=expense.currency,
-            category=expense.category,
-            subcategory=expense.subcategory,
-            description=expense.description,
-            source=ExpenseSource.text,
-            raw_input=text,
-            tracer=tracer,
-        )
-        with tracer.step("send_confirmation"):
-            await status_msg.edit_text(
-                confirmation,
-                reply_markup=keyboard,
-                parse_mode="Markdown",
+        alert_tasks: list[asyncio.Task] = []
+        try:
+            record, confirmation, keyboard = await save_expense(
+                context,
+                user,
+                amount=expense.amount,
+                currency=expense.currency,
+                category=expense.category,
+                subcategory=expense.subcategory,
+                description=expense.description,
+                source=ExpenseSource.text,
+                raw_input=text,
+                tracer=tracer,
+                budget_alert_tasks=alert_tasks,
             )
+            # Show the card while the budget alert check finishes.
+            with tracer.step("send_confirmation"):
+                await show_status(
+                    confirmation,
+                    reply_markup=keyboard,
+                    parse_mode="Markdown",
+                )
+        finally:
+            await finish_budget_alerts(alert_tasks)
+            if not status_task.done():
+                # save_expense failed before the placeholder was awaited.
+                await asyncio.gather(status_task, return_exceptions=True)
+            elif not status_task.cancelled():
+                status_task.exception()  # mark a placeholder failure as retrieved
 
 
 async def _handle_edit_amount_input(

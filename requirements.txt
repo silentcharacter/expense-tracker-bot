@@ -24,7 +24,7 @@ pydantic>=2.6.0
 aiohttp>=3.9.0
 
 # Error tracking
-sentry-sdk[gcp]>=2.0.0
+sentry-sdk[gcp]>=2.0.0,<3
 
 # Utilities
 python-dateutil>=2.9.0

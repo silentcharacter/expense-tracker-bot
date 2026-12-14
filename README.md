@@ -29,8 +29,8 @@ User
  │       ▼
  │   Google Cloud Function  (Python 3.12, asia-southeast1)
  │       │
- │       ├─ handlers/voice.py ──► Gemini 2.5 Flash Lite  ──► Expense JSON
- │       ├─ handlers/text.py  ──► Gemini 2.5 Flash Lite  ──► Expense JSON
+ │       ├─ handlers/voice.py ──► Gemini 3.5 Flash Lite  ──► Expense JSON
+ │       ├─ handlers/text.py  ──► Gemini 3.5 Flash Lite  ──► Expense JSON
  │       │                                                      │
  │       │   Inline keyboard confirm/edit/cancel ◄──────────────┘
  │       │                                   │
@@ -89,7 +89,7 @@ User
 |---|---|
 | Runtime | Python 3.12 |
 | Bot framework | python-telegram-bot ≥ 21 (async webhook) |
-| LLM / STT | Google Gemini 2.5 Flash Lite (`google-genai ≥ 1.0`) |
+| LLM / STT | Google Gemini 3.5 Flash Lite (`google-genai ≥ 1.0`), configurable via `GEMINI_MODEL` |
 | Primary storage | Google Cloud Firestore (`google-cloud-firestore ≥ 2.16`) |
 | Legacy storage | Google Sheets (`gspread ≥ 6`) |
 | Hosting | Google Cloud Functions 2nd gen, `asia-southeast1` |
@@ -136,6 +136,10 @@ STORAGE_BACKEND: "firestore"           # or "sheets"
 TIMEZONE: "Europe/Berlin"              # default timezone; users can override via /settings timezone
 CRON_SECRET: "<random_secret_for_cron_auth>"
 SENTRY_DSN: ""                         # optional
+
+# Gemini models (optional)
+GEMINI_MODEL: "gemini-3.5-flash-lite"           # primary model for voice/text parsing (default)
+GEMINI_FALLBACK_MODEL: "gemini-3.1-flash-lite"  # tried once if the primary is still overloaded (503) after retries; "none" disables
 
 # Firestore (if STORAGE_BACKEND=firestore)
 # Credentials come from the Cloud Function's service account — no extra key needed.

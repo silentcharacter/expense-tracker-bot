@@ -38,7 +38,7 @@ You are an expense parser. Extract the following fields from the user's input \
 - category: one of the category slugs listed below.
 - subcategory: MUST be one of the subcategory slugs listed for the chosen \
 category below, or empty string if unclear. Do NOT invent new values.
-- description: a brief description in the same language as the input (2–5 words).
+- description: a brief description (2–5 words) written in the SAME language as the user's input. NEVER translate it: Russian input → Russian description, English input → English description, Thai input → Thai description, etc. Reuse the user's own words where possible (e.g. "ужин в ресторане", not "dinner at restaurant").
 
 Available categories and their subcategories:
 {categories_with_subs}
@@ -72,7 +72,24 @@ class GeminiService:
     well-formed Expense on every call.
     """
 
-    MODEL = "gemini-2.5-flash-lite"
+    DEFAULT_MODEL = "gemini-3.5-flash-lite"
+    DEFAULT_FALLBACK_MODEL = "gemini-3.1-flash-lite"
+
+    @property
+    def MODEL(self) -> str:
+        """Primary model: GEMINI_MODEL env var, or DEFAULT_MODEL."""
+        return os.environ.get("GEMINI_MODEL", "").strip() or self.DEFAULT_MODEL
+
+    @property
+    def FALLBACK_MODEL(self) -> str:
+        """Fallback model: GEMINI_FALLBACK_MODEL env var, or DEFAULT_FALLBACK_MODEL.
+
+        Set GEMINI_FALLBACK_MODEL to "none" (or "off") to disable the fallback.
+        """
+        value = os.environ.get("GEMINI_FALLBACK_MODEL", "").strip()
+        if value.lower() in {"none", "off", "disabled"}:
+            return ""
+        return value or self.DEFAULT_FALLBACK_MODEL
 
     def __init__(self, api_key: Optional[str] = None) -> None:
         self._client = genai.Client(
@@ -166,35 +183,55 @@ class GeminiService:
         delay = min(base, _GEMINI_RETRY_MAX_DELAY_SECONDS)
         return delay + random.uniform(0, 0.25)
 
-    async def _generate(
+    @staticmethod
+    def _is_overloaded_error(exc: Exception) -> bool:
+        """Return True for 503 / overloaded Gemini server errors."""
+        if not isinstance(exc, errors.ServerError):
+            return False
+        if getattr(exc, "code", None) == 503:
+            return True
+        return "overloaded" in str(exc).lower() or "UNAVAILABLE" in str(exc)
+
+    async def _call_model(
         self,
+        model: str,
         system_instruction: str,
         contents: list[types.Content],
-    ) -> Expense:
-        """Call Gemini and parse the response into an Expense.
+    ):
+        """Single generate_content call, run in a worker thread.
 
-        Raises:
-            GeminiServiceError: On API or validation failure.
+        The SDK call is synchronous; running it in a thread keeps the event
+        loop free so concurrent Telegram calls (e.g. the "Processing…"
+        placeholder) can proceed meanwhile.
         """
-        response = None
+        return await asyncio.to_thread(
+            self._client.models.generate_content,
+            model=model,
+            contents=contents,
+            config=types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                response_mime_type="application/json",
+                response_schema=Expense,
+                temperature=0.1,
+            ),
+        )
+
+    async def _call_with_retries(
+        self,
+        model: str,
+        system_instruction: str,
+        contents: list[types.Content],
+    ):
+        """Call a model, retrying transient errors up to _GEMINI_MAX_ATTEMPTS times."""
         for attempt in range(1, _GEMINI_MAX_ATTEMPTS + 1):
             try:
-                response = self._client.models.generate_content(
-                    model=self.MODEL,
-                    contents=contents,
-                    config=types.GenerateContentConfig(
-                        system_instruction=system_instruction,
-                        response_mime_type="application/json",
-                        response_schema=Expense,
-                        temperature=0.1,
-                    ),
-                )
-                break
+                return await self._call_model(model, system_instruction, contents)
             except Exception as exc:
                 if self._is_transient_api_error(exc) and attempt < _GEMINI_MAX_ATTEMPTS:
                     delay = self._retry_delay(attempt)
                     logger.warning(
-                        "Transient Gemini API error on attempt %s/%s; retrying in %.2fs: %s",
+                        "Transient Gemini API error (%s) on attempt %s/%s; retrying in %.2fs: %s",
+                        model,
                         attempt,
                         _GEMINI_MAX_ATTEMPTS,
                         delay,
@@ -202,8 +239,43 @@ class GeminiService:
                     )
                     await asyncio.sleep(delay)
                     continue
-                logger.exception("Gemini API error after %s attempt(s): %s", attempt, exc)
+                raise
+
+    async def _generate(
+        self,
+        system_instruction: str,
+        contents: list[types.Content],
+    ) -> Expense:
+        """Call Gemini and parse the response into an Expense.
+
+        Tries the primary model with retries; if it is still overloaded (503)
+        after all retries, makes one attempt with the fallback model.
+
+        Raises:
+            GeminiServiceError: On API or validation failure.
+        """
+        primary = self.MODEL
+        try:
+            response = await self._call_with_retries(primary, system_instruction, contents)
+        except Exception as exc:
+            fallback = self.FALLBACK_MODEL
+            if not (self._is_overloaded_error(exc) and fallback and fallback != primary):
+                logger.exception("Gemini API error (%s): %s", primary, exc)
                 raise GeminiServiceError(f"Gemini API error: {exc}") from exc
+            logger.warning(
+                "Gemini model %s overloaded after %s attempts; trying fallback model %s: %s",
+                primary,
+                _GEMINI_MAX_ATTEMPTS,
+                fallback,
+                exc,
+            )
+            try:
+                response = await self._call_model(fallback, system_instruction, contents)
+            except Exception as fb_exc:
+                logger.exception(
+                    "Gemini fallback model %s failed: %s", fallback, fb_exc
+                )
+                raise GeminiServiceError(f"Gemini API error: {fb_exc}") from fb_exc
 
         if response is None:
             raise GeminiServiceError("Gemini API error: empty response")

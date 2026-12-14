@@ -1,12 +1,13 @@
 """Voice message handler: OGG → Gemini → Expense confirmation."""
 
+import asyncio
 import logging
 
 from telegram import Update
 from telegram.ext import ContextTypes
 
 from models.expense import ExpenseSource
-from handlers.expense_saving import save_expense
+from handlers.expense_saving import finish_budget_alerts, save_expense
 from services.tracing import RequestTracer
 
 logger = logging.getLogger(__name__)
@@ -48,8 +49,23 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         with tracer.step("categories_fetch"):
             categories = sheets.get_categories(user.spreadsheet_id)
 
+        # The "Processing…" placeholder is sent concurrently with the download
+        # and the Gemini parse instead of blocking them (~0.3s saved).
+        status_task = asyncio.create_task(
+            update.message.reply_text("Processing your voice message…")
+        )
+
+        async def show_status(text: str, **kwargs) -> None:
+            """Edit the placeholder; fall back to a new reply if it could not be sent."""
+            try:
+                status_msg = await status_task
+            except Exception as exc:
+                logger.warning("Could not send voice placeholder for user %s: %s", tg_user.id, exc)
+                await update.message.reply_text(text, **kwargs)
+                return
+            await status_msg.edit_text(text, **kwargs)
+
         # ── 1. Download audio ───────────────────────────────────────────────
-        status_msg = await update.message.reply_text("Processing your voice message…")
         try:
             with tracer.step("audio_download"):
                 voice = update.message.voice
@@ -57,7 +73,7 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
                 audio_bytes: bytes = await tg_file.download_as_bytearray()
         except Exception as exc:
             logger.exception("Failed to download voice file for user %s: %s", tg_user.id, exc)
-            await status_msg.edit_text("Could not download your voice message. Please try again.")
+            await show_status("Could not download your voice message. Please try again.")
             return
 
         # ── 2. Parse with Gemini ────────────────────────────────────────────
@@ -66,31 +82,41 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
                 expense = await gemini.parse_audio(audio_bytes, user.default_currency, categories)
         except Exception as exc:
             logger.exception("Gemini parsing failed for user %s: %s", tg_user.id, exc)
-            await status_msg.edit_text(
+            await show_status(
                 "Sorry, I couldn't understand the expense. "
                 "Please try again or type it manually."
             )
             return
 
-        # ── 3. Convert, save, alert ─────────────────────────────────────────
+        # ── 3. Convert, save (budget alert runs in the background) ──────────
         raw_transcript = getattr(expense, "_raw_transcript", "")
-        record, text, keyboard = await save_expense(
-            context,
-            user,
-            amount=expense.amount,
-            currency=expense.currency,
-            category=expense.category,
-            subcategory=expense.subcategory,
-            description=expense.description,
-            source=ExpenseSource.voice,
-            raw_input=raw_transcript,
-            tracer=tracer,
-        )
-
-        # ── 4. Show saved card ──────────────────────────────────────────────
-        with tracer.step("send_confirmation"):
-            await status_msg.edit_text(
-                text,
-                reply_markup=keyboard,
-                parse_mode="Markdown",
+        alert_tasks: list[asyncio.Task] = []
+        try:
+            record, text, keyboard = await save_expense(
+                context,
+                user,
+                amount=expense.amount,
+                currency=expense.currency,
+                category=expense.category,
+                subcategory=expense.subcategory,
+                description=expense.description,
+                source=ExpenseSource.voice,
+                raw_input=raw_transcript,
+                tracer=tracer,
+                budget_alert_tasks=alert_tasks,
             )
+
+            # ── 4. Show saved card while the budget alert check finishes ────
+            with tracer.step("send_confirmation"):
+                await show_status(
+                    text,
+                    reply_markup=keyboard,
+                    parse_mode="Markdown",
+                )
+        finally:
+            await finish_budget_alerts(alert_tasks)
+            if not status_task.done():
+                # save_expense failed before the placeholder was awaited.
+                await asyncio.gather(status_task, return_exceptions=True)
+            elif not status_task.cancelled():
+                status_task.exception()  # mark a placeholder failure as retrieved

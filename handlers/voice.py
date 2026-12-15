@@ -8,6 +8,7 @@ from telegram.ext import ContextTypes
 
 from models.expense import ExpenseSource
 from handlers.expense_saving import finish_budget_alerts, save_expense
+from handlers.quick import quick_placeholder_kwargs
 from services.tracing import RequestTracer
 
 logger = logging.getLogger(__name__)
@@ -52,7 +53,9 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         # The "Processing…" placeholder is sent concurrently with the download
         # and the Gemini parse instead of blocking them (~0.3s saved).
         status_task = asyncio.create_task(
-            update.message.reply_text("Processing your voice message…")
+            update.message.reply_text(
+                "Processing your voice message…", **quick_placeholder_kwargs(user)
+            )
         )
 
         async def show_status(text: str, **kwargs) -> None:

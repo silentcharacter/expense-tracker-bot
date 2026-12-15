@@ -86,7 +86,9 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
         # The "Parsing…" placeholder is sent concurrently with the Gemini parse
         # instead of blocking it.
-        status_task = asyncio.create_task(message.reply_text("Parsing…"))
+        status_task = asyncio.create_task(
+            message.reply_text("Parsing…", **quick.quick_placeholder_kwargs(user))
+        )
 
         async def show_status(text: str, **kwargs) -> None:
             """Edit the placeholder; fall back to a new reply if it could not be sent."""

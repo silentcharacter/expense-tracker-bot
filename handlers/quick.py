@@ -79,6 +79,25 @@ def quick_reply_markup(user: User) -> ReplyMarkup:
     )
 
 
+def quick_placeholder_kwargs(user: User) -> dict:
+    """``reply_text`` kwargs that restore the quick keyboard on a status placeholder.
+
+    Returns ``{"reply_markup": ReplyKeyboardMarkup}`` only when the user has presets,
+    has not hidden the keyboard and the backend supports it; otherwise ``{}`` so the
+    placeholder carries no markup. Never a ``ReplyKeyboardRemove``.
+    """
+    markup = quick_placeholder_markup(user)
+    return {} if markup is None else {"reply_markup": markup}
+
+
+def quick_placeholder_markup(user: User) -> Optional[ReplyKeyboardMarkup]:
+    """The quick reply keyboard for a placeholder message, or None (never a removal)."""
+    if not _supported():
+        return None
+    markup = quick_reply_markup(user)
+    return markup if isinstance(markup, ReplyKeyboardMarkup) else None
+
+
 def match_quick_button(user: User, text: str) -> Optional[QuickExpense]:
     """Return the preset whose button text equals ``text`` (ignoring outer spaces)."""
     wanted = (text or "").strip()

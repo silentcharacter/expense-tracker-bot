@@ -7,7 +7,7 @@ from telegram import Update
 from telegram.ext import ContextTypes
 
 from models.expense import ExpenseSource
-from handlers.expense_saving import finish_budget_alerts, save_expense
+from handlers.expense_saving import finish_budget_alerts, save_expense, show_placeholder_status
 from handlers.quick import quick_placeholder_kwargs
 from services.tracing import RequestTracer
 
@@ -58,15 +58,18 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             )
         )
 
+        has_keyboard = "reply_markup" in quick_placeholder_kwargs(user)
+
         async def show_status(text: str, **kwargs) -> None:
-            """Edit the placeholder; fall back to a new reply if it could not be sent."""
-            try:
-                status_msg = await status_task
-            except Exception as exc:
-                logger.warning("Could not send voice placeholder for user %s: %s", tg_user.id, exc)
-                await update.message.reply_text(text, **kwargs)
-                return
-            await status_msg.edit_text(text, **kwargs)
+            """Show text in the placeholder (new message if it carries a reply keyboard)."""
+            await show_placeholder_status(
+                update.message,
+                status_task,
+                text,
+                placeholder_has_keyboard=has_keyboard,
+                user_id=tg_user.id,
+                **kwargs,
+            )
 
         # ── 1. Download audio ───────────────────────────────────────────────
         try:

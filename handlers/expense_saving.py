@@ -8,7 +8,8 @@ import logging
 from contextlib import nullcontext
 from typing import Optional
 
-from telegram import InlineKeyboardMarkup
+from telegram import InlineKeyboardMarkup, Message
+from telegram.error import BadRequest
 from telegram.ext import ContextTypes
 
 from handlers.callbacks import _format_confirmation, saved_keyboard
@@ -17,6 +18,52 @@ from models.expense import ExpenseRecord, ExpenseSource, User
 from services.trip_service import resolve_active_trip
 
 logger = logging.getLogger(__name__)
+
+
+async def _delete_quietly(msg: Message) -> None:
+    """Delete a message; log and swallow any failure."""
+    try:
+        await msg.delete()
+    except Exception as exc:
+        logger.warning("Could not delete placeholder: %s", exc)
+
+
+async def show_placeholder_status(
+    message: Message,
+    status_task: "asyncio.Task[Message]",
+    text: str,
+    *,
+    placeholder_has_keyboard: bool,
+    user_id: int,
+    **kwargs,
+) -> None:
+    """Show ``text`` in place of a status placeholder.
+
+    Telegram cannot edit a message sent with a reply keyboard, so in that case
+    (or when the edit is refused with "Message can't be edited") the text goes
+    out as a new reply and the placeholder is deleted concurrently. If the
+    placeholder never got sent, a new reply is sent. Other edit errors propagate.
+    """
+    try:
+        status_msg = await status_task
+    except Exception as exc:
+        logger.warning("Could not send status placeholder for user %s: %s", user_id, exc)
+        await message.reply_text(text, **kwargs)
+        return
+
+    if not placeholder_has_keyboard:
+        try:
+            await status_msg.edit_text(text, **kwargs)
+            return
+        except BadRequest as exc:
+            if "can't be edited" not in str(exc).lower():
+                raise
+            logger.warning("Placeholder not editable for user %s, sending new message", user_id)
+
+    await asyncio.gather(
+        message.reply_text(text, **kwargs),
+        _delete_quietly(status_msg),
+    )
 
 
 async def save_expense(

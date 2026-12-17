@@ -13,7 +13,6 @@ from handlers.expense_saving import (
     finish_budget_alerts,
     render_card,
     save_expense,
-    show_placeholder_status,
     update_expense_amount,
 )
 from services.tracing import RequestTracer
@@ -87,22 +86,17 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
         # The "Parsing…" placeholder is sent concurrently with the Gemini parse
         # instead of blocking it.
-        status_task = asyncio.create_task(
-            message.reply_text("Parsing…", **quick.quick_placeholder_kwargs(user))
-        )
-
-        has_keyboard = "reply_markup" in quick.quick_placeholder_kwargs(user)
+        status_task = asyncio.create_task(message.reply_text("Parsing…"))
 
         async def show_status(text: str, **kwargs) -> None:
-            """Show text in the placeholder (new message if it carries a reply keyboard)."""
-            await show_placeholder_status(
-                message,
-                status_task,
-                text,
-                placeholder_has_keyboard=has_keyboard,
-                user_id=tg_user.id,
-                **kwargs,
-            )
+            """Edit the placeholder; fall back to a new reply if it could not be sent."""
+            try:
+                status_msg = await status_task
+            except Exception as exc:
+                logger.warning("Could not send parsing placeholder for user %s: %s", tg_user.id, exc)
+                await message.reply_text(text, **kwargs)
+                return
+            await status_msg.edit_text(text, **kwargs)
 
         # ── Parse with Gemini ───────────────────────────────────────────────
         try:

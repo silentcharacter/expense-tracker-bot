@@ -81,7 +81,8 @@ expense-bot/
 ├── scripts/
 ├── docs/                    # Architecture, deployment, local dev guides
 ├── specs/                   # Product/technical specs
-├── deploy.sh                # gcloud functions deploy wrapper
+├── .github/workflows/deploy.yml  # Push to main → tests → backend + Mini App deploy
+├── deploy.sh                # gcloud functions deploy wrapper (--code-only for CI)
 ├── deploy_mini_app.sh       # Build + upload SPA to GCS
 ├── run_local.py             # Local bot polling with .env.yaml
 ├── run_dev.py               # Dev orchestration: API + Vite + ngrok

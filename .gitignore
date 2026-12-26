@@ -3,6 +3,7 @@ oauth_client_secret.json
 .env.yaml
 *.env
 service-account*.json
+gha-creds-*.json
 application_default_credentials.json
 
 # Python

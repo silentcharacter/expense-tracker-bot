@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Deploy the bot Cloud Function and (re)register the Telegram webhook.
 #
+# Usage:
+#   ./deploy.sh               # full deploy: code + env vars from .env.yaml + webhook
+#   ./deploy.sh --code-only   # code only (used by CI): needs no .env.yaml, keeps the
+#                             # function's current env vars, leaves the webhook alone
+#
 # Secrets hygiene:
 #   - Never run this script with `bash -x` / `set -x`: values from .env.yaml
 #     (bot token, webhook secret) would be traced to the terminal/logs.
@@ -28,6 +33,42 @@ RUNTIME="python312"
 ENTRY_POINT="webhook"
 SERVICE_ACCOUNT="expense-bot-sa@${PROJECT}.iam.gserviceaccount.com"
 ENV_FILE=".env.yaml"
+
+deploy_function() {
+  gcloud functions deploy "$FUNCTION" \
+    --gen2 \
+    --project="$PROJECT" \
+    --runtime="$RUNTIME" \
+    --region="$REGION" \
+    --source=. \
+    --entry-point="$ENTRY_POINT" \
+    --trigger-http \
+    --memory=512MB \
+    --cpu=1 \
+    --timeout=60s \
+    --min-instances=1 \
+    --service-account="$SERVICE_ACCOUNT" \
+    --format=none \
+    "$@"
+}
+
+case "${1:-}" in
+  "") ;;
+  --code-only)
+    # Without --env-vars-file gcloud keeps the existing env vars. A function that
+    # does not exist yet would be created with none, so require it to exist.
+    gcloud functions describe "$FUNCTION" --gen2 --project="$PROJECT" \
+      --region="$REGION" --format='value(state)'
+    echo "=== Deploying function (code only) ==="
+    deploy_function
+    echo "Deploy complete."
+    exit 0
+    ;;
+  *)
+    echo "ERROR: unknown argument: $1 (expected --code-only or nothing)." >&2
+    exit 1
+    ;;
+esac
 
 if [ ! -f "${ENV_FILE}" ]; then
   echo "ERROR: ${ENV_FILE} not found (copy .env.yaml.example and fill it in)." >&2
@@ -72,22 +113,7 @@ fi
 
 echo "=== Deploying function ==="
 
-gcloud functions deploy "$FUNCTION" \
-  --gen2 \
-  --project="$PROJECT" \
-  --runtime="$RUNTIME" \
-  --region="$REGION" \
-  --source=. \
-  --entry-point="$ENTRY_POINT" \
-  --trigger-http \
-  --allow-unauthenticated \
-  --env-vars-file="$ENV_FILE" \
-  --memory=512MB \
-  --cpu=1 \
-  --timeout=60s \
-  --min-instances=1 \
-  --service-account="$SERVICE_ACCOUNT" \
-  --format=none
+deploy_function --allow-unauthenticated --env-vars-file="$ENV_FILE"
 
 # Use the Cloud Run URL (run.app). Gen2 also exposes cloudfunctions.net, but that
 # alias can return 503 while run.app is healthy for the same revision.

@@ -382,22 +382,21 @@ function SubRow({
                 {" · "}
                 {pct.toFixed(0)}%
               </>
-            ) : hasBudget ? (
+            ) : (
               <>
                 <span className="amount" style={{ color: "var(--app-text-primary)" }}>
                   {format({ base: spent, default: sub.spent_default }, 0)}
                 </span>
-                {showPctInsteadOfBudget ? (
-                  <> · {pct.toFixed(0)}%</>
-                ) : (
-                  <>
-                    {" / "}
-                    {formatLive(sub.budget, 0)}
-                  </>
-                )}
+                {hasBudget &&
+                  (showPctInsteadOfBudget ? (
+                    <> · {pct.toFixed(0)}%</>
+                  ) : (
+                    <>
+                      {" / "}
+                      {formatLive(sub.budget, 0)}
+                    </>
+                  ))}
               </>
-            ) : (
-              "no budget"
             )}
           </span>
         </div>

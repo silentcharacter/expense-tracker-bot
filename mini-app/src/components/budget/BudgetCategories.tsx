@@ -101,10 +101,11 @@ export function BudgetCategories({
 
       <div className="flex flex-col">
         {[...budgets].sort((a, b) => b.spent - a.spent).map((entry) => {
+          // "Hide unset" keeps unbudgeted rows that have spending this month.
           const visibleSubs = hideUnset
-            ? entry.subcategories.filter((s) => s.budget > 0)
+            ? entry.subcategories.filter((s) => s.budget > 0 || s.spent > 0)
             : entry.subcategories;
-          if (hideUnset && entry.budget === 0 && visibleSubs.length === 0) return null;
+          if (hideUnset && entry.budget === 0 && entry.spent <= 0 && visibleSubs.length === 0) return null;
           const hasSubs = visibleSubs.length > 0;
           const isExpanded = expanded.has(entry.category);
           const hasBudget = entry.budget > 0;
@@ -144,14 +145,16 @@ export function BudgetCategories({
                     >
                       {getCategoryLabel(entry.category)}
                     </span>
-                    {hasBudget && (
+                    {(hasBudget || entry.spent > 0) && (
                       <div className="flex items-center gap-1.5 flex-shrink-0 text-xs">
-                        <span
-                          className="px-1.5 py-0.5 rounded-full font-semibold"
-                          style={{ background: `${color}22`, color }}
-                        >
-                          {Math.round(pct)}%
-                        </span>
+                        {hasBudget && (
+                          <span
+                            className="px-1.5 py-0.5 rounded-full font-semibold"
+                            style={{ background: `${color}22`, color }}
+                          >
+                            {Math.round(pct)}%
+                          </span>
+                        )}
                         <CategoryAmount spent={entry.spent} budget={entry.budget} />
                       </div>
                     )}
@@ -229,8 +232,12 @@ function CategoryAmount({ spent, budget }: { spent: number; budget: number }) {
       <span className="amount" style={{ color: "var(--app-text-primary)" }}>
         {format(spent, 0)}
       </span>
-      {" / "}
-      <span className="amount">{format(budget, 0)}</span>
+      {budget > 0 && (
+        <>
+          {" / "}
+          <span className="amount">{format(budget, 0)}</span>
+        </>
+      )}
     </span>
   );
 }
@@ -253,6 +260,19 @@ function SubRow({ catSlug, sub, onEdit, onDelete }: SubRowProps) {
   const pct = hasBudget ? sub.percentage : 0;
   const barPct = Math.min(pct, 100);
   const color = pctColor(pct);
+  const noBudgetLabel = (
+    <>
+      {sub.spent > 0 && (
+        <>
+          <span className="amount" style={{ color: "var(--app-text-primary)" }}>
+            {format(sub.spent, 0)}
+          </span>
+          {" · "}
+        </>
+      )}
+      no budget
+    </>
+  );
 
   function startEdit() {
     setVal(sub.budget > 0 ? String(sub.budget) : "");
@@ -330,11 +350,11 @@ function SubRow({ catSlug, sub, onEdit, onDelete }: SubRowProps) {
               className="text-xs"
               style={{ color: "var(--app-text-secondary)", border: "none", background: "transparent" }}
             >
-              no budget
+              {noBudgetLabel}
             </button>
           ) : (
             <span className="text-xs" style={{ color: "var(--app-text-secondary)" }}>
-              no budget
+              {noBudgetLabel}
             </span>
           )}
           <button

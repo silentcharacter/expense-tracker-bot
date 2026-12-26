@@ -33,3 +33,22 @@ export function getCategoryColor(slug: string): string {
 export function getCategoryLabel(slug: string): string {
   return CATEGORY_CONFIG[slug]?.label ?? slug;
 }
+
+/** Compact labels for narrow category tiles. */
+const SHORT_LABELS: Record<string, string> = {
+  food: "Food",
+  entertainment: "Fun",
+  subscriptions: "Subs",
+};
+
+export function getCategoryShortLabel(slug: string, label: string): string {
+  return SHORT_LABELS[slug] ?? label;
+}
+
+/** Stable color for a user-made category, picked from the built-in palette. */
+export function getCustomCategoryColor(slug: string): string {
+  const palette = Object.values(CATEGORY_CONFIG).map((c) => c.color);
+  let hash = 0;
+  for (const ch of slug) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return palette[hash % palette.length];
+}

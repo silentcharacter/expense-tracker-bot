@@ -352,6 +352,47 @@ async def test_recurring_total_uses_historical_rate_for_materialised(
     assert pace["recurring_total_default"] == pytest.approx(5.0)
 
 
+async def test_recurring_total_is_logged_plus_pending(
+    mock_sheets, mock_registry, mock_currency
+) -> None:
+    """recurring_total = expenses logged this month + templates still to fire."""
+    def _logged(template_id: str, amount: float) -> ExpenseRecord:
+        return _make_record(
+            amount_base=amount, category="housing", recurring=True,
+            recurring_template_id=template_id, timestamp=datetime(2026, 2, 1, 9, 0, 0),
+        )
+
+    mock_sheets.get_transactions.return_value = [
+        _logged("rent", 100.0),
+        _logged("early", 7.0),  # logged manually ahead of its day
+        _logged("deleted", 40.0),  # template removed after it was charged
+    ]
+
+    def _tpl(template_id: str, amount: float, day: int) -> dict:
+        return {"id": template_id, "amount_local": amount, "local_currency": "USD", "day_of_month": day}
+
+    mock_sheets.get_recurring.return_value = [
+        _tpl("rent", 150.0, 1),  # price edited after charging → recorded 100 counts
+        _tpl("early", 7.0, 25),  # must not be counted twice
+        _tpl("new", 1000.0, 5),  # created after its day → first charged next month
+        _tpl("today", 3.0, 16),  # due today, cron has not run yet
+        _tpl("last", 20.0, 31),  # fires on Feb 28
+    ]
+    mock_sheets.get_budgets.return_value = {"housing": 500.0}
+
+    with _frozen_date(2026, 2, 16):
+        body, status = await _call(
+            "GET", "/api/summary", mock_sheets, mock_registry,
+            args={"period": "month"}, mock_currency=mock_currency,
+        )
+
+    assert status == 200
+    pace = body["spending_pace"]
+    assert pace["recurring_spent"] == pytest.approx(147.0)
+    assert pace["recurring_total"] == pytest.approx(170.0)
+    assert pace["discretionary_budget"] == pytest.approx(330.0)
+
+
 async def test_budget_total_reconciles_in_default_currency(
     mock_sheets, mock_registry, mock_currency
 ) -> None:

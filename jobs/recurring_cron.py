@@ -78,6 +78,19 @@ def is_recurring_due(day_of_month: int, today: date) -> bool:
     return min(day_of_month, monthrange(today.year, today.month)[1]) == today.day
 
 
+def is_recurring_pending(day_of_month: object, today: date) -> bool:
+    """True if a template's charge day this month is today or still ahead.
+
+    Uses the same short-month rule as :func:`is_recurring_due`. Today counts as
+    pending because the cron may not have run yet; callers exclude templates
+    already logged this month.
+    """
+    day = _safe_int(day_of_month)
+    if not 1 <= day <= 31:
+        return False
+    return min(day, monthrange(today.year, today.month)[1]) >= today.day
+
+
 def _safe_int(value) -> int:
     """Coerce a stored day value to int; 0 (never due) when unparseable."""
     try:

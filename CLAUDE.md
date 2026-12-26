@@ -153,6 +153,12 @@ tests/test_config.yaml is committed to the repo and contains all required keys
 - Trip ids are 8 chars because they travel inside Telegram `callback_data` (64 bytes).
 - Trips require `STORAGE_BACKEND=firestore`; the Sheets backend answers 501.
 
+## Recurring Total
+- `spending_pace.recurring_total` is a per-month figure: recurring expenses logged this month
+  (recorded `amount_base`) + templates not logged yet whose day is today or later
+  (`jobs.recurring_cron.is_recurring_pending`). A template created after its day is not counted
+  until next month. The Budget tab's "Total recurring /mo" is still the sum of all templates.
+
 ## Quick Expenses
 - One-tap presets (`models/quick_expense.QuickExpense`), max 9, stored as the
   `quick_expenses` array on the user document (button order = array order).

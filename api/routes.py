@@ -31,6 +31,7 @@ from typing import Optional
 import flask
 from flask import jsonify
 
+from jobs.recurring_cron import is_recurring_pending
 from models.expense import ExpenseRecord, User
 from models.quick_expense import QUICK_EXPENSES_LIMIT, QuickExpense, find_duplicate_button
 from models.trip import Trip
@@ -372,28 +373,31 @@ async def _compute_spending_pace(
         4,
     )
 
-    # Recurring template total (base currency) for the month. Templates already
-    # materialised this month contribute their recorded amount_base (locked at
-    # the FX rate of the day they fired); the rest are converted at the current
-    # rate. Otherwise mid-month FX moves would retroactively re-price expenses
-    # that already happened. The default-currency figure is derived below by a
-    # single live conversion so every default total equals base × current_rate.
-    materialised_base_by_template = {
-        r.recurring_template_id: r.amount_base
+    # Recurring total (base currency) for the month = what was actually logged
+    # (at the FX rate of the day it fired) + templates still to be charged this
+    # month (at the current rate). A template whose day has already passed
+    # without a logged expense is first charged next month, so it is left out.
+    # The default-currency figure is derived below by a single live conversion
+    # so every default total equals base × current_rate.
+    logged_template_ids = {
+        r.recurring_template_id
         for r in records
         if r.recurring and r.recurring_template_id
     }
+    recurring_total = recurring_spent
     try:
-        recurring_items = sheets.get_recurring(user.spreadsheet_id)
-        recurring_total = await _recurring_base_total(
-            recurring_items,
-            user.base_currency,
-            user.default_currency,
-            materialised_base_by_template,
+        pending_items = [
+            row
+            for row in sheets.get_recurring(user.spreadsheet_id)
+            if str(row.get("id") or "") not in logged_template_ids
+            and is_recurring_pending(row.get("day_of_month"), today)
+        ]
+        pending_total = await _recurring_base_total(
+            pending_items, user.base_currency, user.default_currency
         )
+        recurring_total = round(recurring_spent + pending_total, 4)
     except Exception as exc:
         logger.warning("Could not read recurring sheet for pace calc: %s", exc)
-        recurring_total = 0.0
 
     recurring_total_default = (
         round(recurring_total * base_to_default_rate, 4)
@@ -1317,29 +1321,18 @@ async def _recurring_base_total(
     rows: list[dict],
     base_currency: str,
     default_currency: str,
-    materialised_base_by_template: dict[str, float] | None = None,
 ) -> float:
     """Sum recurring template amounts in the user's base currency.
 
     Each row's ``amount_local`` is interpreted in its ``local_currency`` (or
     the user's default_currency when missing) and converted via the currency
-    service. Failed conversions fall back to 1.0 to keep the endpoint working.
-
-    When ``materialised_base_by_template`` maps a template id to the amount_base
-    of an expense already materialised for it this month, that recorded value is
-    used instead of a fresh conversion — preserving the FX rate at the time the
-    expense actually occurred. The default-currency total is derived by the
-    caller as ``total_base × current_rate``.
+    service. Failed conversions fall back to 1.0 to keep the endpoint working. The
+    default-currency total is derived by the caller as ``total_base × current_rate``.
     """
     currency = _get_currency()
     base_cur = base_currency.upper()
-    materialised = materialised_base_by_template or {}
     total = 0.0
     for row in rows:
-        template_id = str(row.get("id") or "")
-        if template_id in materialised:
-            total += materialised[template_id]
-            continue
         amount_local = _parse_recurring_local_amount(row)
         if amount_local <= 0:
             continue

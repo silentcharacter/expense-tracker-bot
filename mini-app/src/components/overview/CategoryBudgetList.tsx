@@ -1,8 +1,10 @@
 /** Category breakdown with budgets and expandable subcategories.
  *
- * Two modes:
+ * Modes:
  * - Month mode (filterDay=null): shows spent vs budget, progress bar relative to budget.
  * - Day mode (filterDay set): shows per-day totals, progress bar relative to day total.
+ * - Amounts only (amountsOnly): totals of `expenses` for the day or month, no
+ *   percentages or budgets, progress bar relative to the largest category.
  *
  * Two click zones per row: the arrow toggles subcategory expansion, the row
  * body toggles the transaction filter. Subcategory click overrides parent.
@@ -25,9 +27,11 @@ interface CategoryBudgetListProps {
   filterDay: string | null;
   selected: CategoryFilter | null;
   onSelect: (filter: CategoryFilter | null) => void;
+  /** Sum `expenses` (e.g. a filtered list) and ignore budgets and percentages. */
+  amountsOnly?: boolean;
 }
 
-interface DayTotals {
+interface ExpenseTotals {
   /** base-currency totals per category slug. */
   byCategory: Map<string, number>;
   /** default-currency totals per category slug. */
@@ -36,28 +40,27 @@ interface DayTotals {
   bySub: Map<string, number>;
   /** default-currency totals per `${category}/${subcategory}` slug. */
   bySubDefault: Map<string, number>;
-  /** overall day total (base currency). */
+  /** overall total (base currency). */
   total: number;
-  /** overall day total (default currency). */
+  /** overall total (default currency). */
   totalDefault: number;
 }
 
-function computeDayTotals(
+/** Sum expenses per category/subcategory; `day=null` takes the whole list. */
+function computeTotals(
   expenses: Expense[],
   day: string | null,
   defaultCurrency: string,
-): DayTotals {
+): ExpenseTotals {
   const byCategory = new Map<string, number>();
   const byCategoryDefault = new Map<string, number>();
   const bySub = new Map<string, number>();
   const bySubDefault = new Map<string, number>();
   let total = 0;
   let totalDefault = 0;
-  if (!day) return { byCategory, byCategoryDefault, bySub, bySubDefault, total, totalDefault };
   const defaultUpper = defaultCurrency.toUpperCase();
   for (const e of expenses) {
-    const iso = e.timestamp.slice(0, 10);
-    if (iso !== day) continue;
+    if (day && e.timestamp.slice(0, 10) !== day) continue;
     // Preserve historical amount_local for rows already logged in the default
     // currency (no conversion); otherwise use the converted amount_default.
     const dflt = e.local_currency.toUpperCase() === defaultUpper ? e.amount_local : e.amount_default;
@@ -83,29 +86,33 @@ export function CategoryBudgetList({
   filterDay,
   selected,
   onSelect,
+  amountsOnly = false,
 }: CategoryBudgetListProps) {
   const { format, formatLive, displayMode, defaultCurrency } = useCurrency();
   const { hapticFeedback } = useTelegram();
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
-  const dayTotals = useMemo(
-    () => computeDayTotals(expenses, filterDay, defaultCurrency),
+  const totals = useMemo(
+    () => computeTotals(expenses, filterDay, defaultCurrency),
     [expenses, filterDay, defaultCurrency],
   );
 
   const isDay = filterDay !== null;
+  // Plain month mode shows the server's budget figures; the rest sums `expenses`.
+  const fromExpenses = isDay || amountsOnly;
+  const largest = Math.max(1, ...totals.byCategory.values());
 
   const getVisibleSubs = (cat: BudgetEntry) =>
     cat.subcategories.filter((sub) =>
-      isDay
-        ? (dayTotals.bySub.get(`${cat.category}/${sub.slug}`) ?? 0) > 0
+      fromExpenses
+        ? (totals.bySub.get(`${cat.category}/${sub.slug}`) ?? 0) > 0
         : sub.spent > 0,
     );
 
   const expandable = useMemo(
     () => budgets.filter((b) => getVisibleSubs(b).length > 0).map((b) => b.category),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [budgets, isDay, dayTotals],
+    [budgets, fromExpenses, totals],
   );
   const allExpanded = expandable.length > 0 && expandable.every((c) => expanded.has(c));
 
@@ -142,16 +149,16 @@ export function CategoryBudgetList({
     }
   }
 
-  // Sort by spent desc: by day spend in day mode, by month spend in month mode.
+  // Sort by spent desc: by the same figure the rows show.
   const sorted = useMemo(() => {
-    if (!isDay) return [...budgets].sort((a, b) => b.spent - a.spent);
+    if (!fromExpenses) return [...budgets].sort((a, b) => b.spent - a.spent);
     return [...budgets].sort(
-      (a, b) => (dayTotals.byCategory.get(b.category) ?? 0) - (dayTotals.byCategory.get(a.category) ?? 0),
+      (a, b) => (totals.byCategory.get(b.category) ?? 0) - (totals.byCategory.get(a.category) ?? 0),
     );
-  }, [budgets, dayTotals, isDay]);
+  }, [budgets, totals, fromExpenses]);
 
-  const visible = isDay
-    ? sorted.filter((b) => (dayTotals.byCategory.get(b.category) ?? 0) > 0)
+  const visible = fromExpenses
+    ? sorted.filter((b) => (totals.byCategory.get(b.category) ?? 0) > 0)
     : sorted.filter((b) => b.spent > 0);
 
   return (
@@ -162,9 +169,9 @@ export function CategoryBudgetList({
           {isDay ? `Spending · ${formatDayHeader(filterDay!)}` : "By Category"}
         </p>
         <div className="flex items-center gap-2">
-          {isDay && (
+          {fromExpenses && (
             <span className="amount text-sm font-medium" style={{ color: "var(--app-text-primary)" }}>
-              {format({ base: dayTotals.total, default: dayTotals.totalDefault }, 0)}
+              {format({ base: totals.total, default: totals.totalDefault }, 0)}
             </span>
           )}
           {expandable.length > 0 && (
@@ -198,12 +205,12 @@ export function CategoryBudgetList({
           const isExpanded = expanded.has(cat.category);
           const isSelected = selected?.category === cat.category && !selected.subcategory;
 
-          const daySpend = dayTotals.byCategory.get(cat.category) ?? 0;
-          const spent = isDay ? daySpend : cat.spent;
-          const denom = isDay ? Math.max(1, dayTotals.total) : Math.max(1, cat.budget || 1);
-          const pct = isDay ? (daySpend / denom) * 100 : cat.percentage;
+          const summed = totals.byCategory.get(cat.category) ?? 0;
+          const summedDefault = totals.byCategoryDefault.get(cat.category) ?? 0;
+          const denom = amountsOnly ? largest : Math.max(1, totals.total);
+          const pct = fromExpenses ? (summed / denom) * 100 : cat.percentage;
           const barPct = Math.min(100, pct);
-          const isHot = !isDay && cat.budget > 0 && pct > 90;
+          const isHot = !fromExpenses && cat.budget > 0 && pct > 90;
 
           return (
             <div key={cat.category}>
@@ -249,18 +256,17 @@ export function CategoryBudgetList({
                         {getCategoryLabel(cat.category)}
                       </span>
                       <span className="text-xs flex-shrink-0" style={{ color: "var(--app-text-secondary)" }}>
-                        {isDay ? (
+                        {fromExpenses ? (
                           <>
                             <span className="amount" style={{ color: "var(--app-text-primary)" }}>
-                              {format({ base: daySpend, default: dayTotals.byCategoryDefault.get(cat.category) ?? 0 }, 0)}
+                              {format({ base: summed, default: summedDefault }, 0)}
                             </span>
-                            {" · "}
-                            {pct.toFixed(0)}%
+                            {!amountsOnly && <> · {pct.toFixed(0)}%</>}
                           </>
                         ) : (
                           <>
                             <span className="amount" style={{ color: "var(--app-text-primary)" }}>
-                              {format({ base: spent, default: cat.spent_default }, 0)}
+                              {format({ base: cat.spent, default: cat.spent_default }, 0)}
                             </span>
                             {cat.budget > 0 && <> · {pct.toFixed(0)}%</>}
                           </>
@@ -294,10 +300,11 @@ export function CategoryBudgetList({
                       key={sub.slug}
                       sub={sub}
                       parentColor={getCategoryColor(cat.category)}
-                      isDay={isDay}
-                      daySpend={dayTotals.bySub.get(`${cat.category}/${sub.slug}`) ?? 0}
-                      daySpendDefault={dayTotals.bySubDefault.get(`${cat.category}/${sub.slug}`) ?? 0}
-                      dayTotal={dayTotals.total}
+                      fromExpenses={fromExpenses}
+                      amountsOnly={amountsOnly}
+                      summed={totals.bySub.get(`${cat.category}/${sub.slug}`) ?? 0}
+                      summedDefault={totals.bySubDefault.get(`${cat.category}/${sub.slug}`) ?? 0}
+                      denom={denom}
                       isSelected={
                         selected?.category === cat.category && selected.subcategory === sub.slug
                       }
@@ -320,10 +327,13 @@ export function CategoryBudgetList({
 interface SubRowProps {
   sub: SubcategoryBudgetEntry;
   parentColor: string;
-  isDay: boolean;
-  daySpend: number;
-  daySpendDefault: number;
-  dayTotal: number;
+  /** Show `summed` instead of the server's month figures. */
+  fromExpenses: boolean;
+  amountsOnly: boolean;
+  summed: number;
+  summedDefault: number;
+  /** Amount that fills the bar when `fromExpenses` is set. */
+  denom: number;
   isSelected: boolean;
   onSelect: () => void;
   format: (amounts: { base: number; default: number }, decimals?: number) => string;
@@ -335,10 +345,11 @@ interface SubRowProps {
 function SubRow({
   sub,
   parentColor,
-  isDay,
-  daySpend,
-  daySpendDefault,
-  dayTotal,
+  fromExpenses,
+  amountsOnly,
+  summed,
+  summedDefault,
+  denom,
   isSelected,
   onSelect,
   format,
@@ -346,16 +357,13 @@ function SubRow({
   showPctInsteadOfBudget,
 }: SubRowProps) {
   const hasBudget = sub.budget > 0;
-  const spent = isDay ? daySpend : sub.spent;
-  const pct = isDay
-    ? (daySpend / Math.max(1, dayTotal)) * 100
+  const pct = fromExpenses
+    ? (summed / denom) * 100
     : hasBudget
     ? sub.percentage
     : 0;
   const barPct = Math.min(100, pct);
-  const isHot = !isDay && hasBudget && pct > 90;
-
-  if (isDay && daySpend <= 0) return null;
+  const isHot = !fromExpenses && hasBudget && pct > 90;
 
   return (
     <button
@@ -374,18 +382,17 @@ function SubRow({
             {sub.label}
           </span>
           <span className="text-[11px] flex-shrink-0" style={{ color: "var(--app-text-secondary)" }}>
-            {isDay ? (
+            {fromExpenses ? (
               <>
                 <span className="amount" style={{ color: "var(--app-text-primary)" }}>
-                  {format({ base: spent, default: daySpendDefault }, 0)}
+                  {format({ base: summed, default: summedDefault }, 0)}
                 </span>
-                {" · "}
-                {pct.toFixed(0)}%
+                {!amountsOnly && <> · {pct.toFixed(0)}%</>}
               </>
             ) : (
               <>
                 <span className="amount" style={{ color: "var(--app-text-primary)" }}>
-                  {format({ base: spent, default: sub.spent_default }, 0)}
+                  {format({ base: sub.spent, default: sub.spent_default }, 0)}
                 </span>
                 {hasBudget &&
                   (showPctInsteadOfBudget ? (
@@ -400,7 +407,7 @@ function SubRow({
             )}
           </span>
         </div>
-        {(isDay || hasBudget) && (
+        {(fromExpenses || hasBudget) && (
           <div
             className="h-0.5 rounded-full overflow-hidden"
             style={{ backgroundColor: "var(--app-secondary-bg)" }}

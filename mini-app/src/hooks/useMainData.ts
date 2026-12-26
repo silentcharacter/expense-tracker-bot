@@ -12,7 +12,7 @@ import { useCallback, useEffect, useState } from "react";
 import { fetchBudgets } from "../api/budgets";
 import { clearCache, getCached, setCached } from "../api/cache";
 import { fetchCategories } from "../api/categories";
-import { fetchExpenses } from "../api/expenses";
+import { fetchAllExpenses } from "../api/expenses";
 import { fetchRecurring } from "../api/recurring";
 import { fetchSummary } from "../api/summary";
 import { fetchTrips } from "../api/trips";
@@ -67,7 +67,7 @@ async function fetchBundle(monthOffset: number, today: string): Promise<MainData
   // Sequential requests: Cloud Function concurrency=1; parallel bursts cause 503s.
   const summary = await fetchSummary("month", true, monthOffset);
   const budgets = await fetchBudgets(monthOffset);
-  const expenses = await fetchExpenses({ since, until, limit: 200 });
+  const expenses = await fetchAllExpenses({ since, until });
   const categories = await fetchCategories();
   const recurring = await fetchRecurring();
   // Trips are optional: the Sheets backend answers 501, and the rest of the

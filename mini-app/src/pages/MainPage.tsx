@@ -96,6 +96,7 @@ export function MainPage() {
   const [showSettings, setShowSettings] = useState(false);
   const [filterDay, setFilterDay] = useState<string | null>(null);
   const [filterCategory, setFilterCategory] = useState<CategoryFilter | null>(null);
+  const [hideRecurring, setHideRecurring] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   async function handleDeleteExpense(id: string) {
@@ -112,6 +113,12 @@ export function MainPage() {
     if (next === monthOffset) return;
     setMonthOffset(next);
     setFilterDay(null);
+    setFilterCategory(null);
+  }
+
+  function handleHideRecurringChange(hide: boolean) {
+    setHideRecurring(hide);
+    // The selected category may have only recurring expenses, i.e. no row to deselect.
     setFilterCategory(null);
   }
 
@@ -229,6 +236,8 @@ export function MainPage() {
                     referenceMonth={viewedMonthIndex}
                     filterDay={filterDay}
                     filterCategory={filterCategory}
+                    hideRecurring={hideRecurring}
+                    onHideRecurringChange={handleHideRecurringChange}
                     onSelectDay={setFilterDay}
                     onSelectCategory={setFilterCategory}
                     onDeleteExpense={handleDeleteExpense}

@@ -446,11 +446,14 @@ gcloud services enable iamcredentials.googleapis.com sts.googleapis.com \
 
 gcloud iam service-accounts create github-deployer --project=$PROJECT
 
-# Deploy the function, and let it run as the bot's service account
+# Deploy the function; act as the bot's runtime account and the default build account
 gcloud projects add-iam-policy-binding $PROJECT --condition=None \
   --member="serviceAccount:${DEPLOYER}" --role=roles/cloudfunctions.developer
 gcloud iam service-accounts add-iam-policy-binding \
   "expense-bot-sa@${PROJECT}.iam.gserviceaccount.com" --project=$PROJECT \
+  --member="serviceAccount:${DEPLOYER}" --role=roles/iam.serviceAccountUser
+gcloud iam service-accounts add-iam-policy-binding \
+  "${PROJECT_NUMBER}-compute@developer.gserviceaccount.com" --project=$PROJECT \
   --member="serviceAccount:${DEPLOYER}" --role=roles/iam.serviceAccountUser
 
 # Upload the Mini App (this bucket only)
@@ -475,7 +478,3 @@ echo "GCP_DEPLOY_SERVICE_ACCOUNT = ${DEPLOYER}"
 
 Add the two printed values in GitHub: **Settings → Secrets and variables → Actions →
 Variables** (they are identifiers, not secrets).
-
-If the backend job fails with `iam.serviceaccounts.actAs` denied on another account
-(usually the build account `PROJECT_NUMBER-compute@developer.gserviceaccount.com`), grant
-the deployer `roles/iam.serviceAccountUser` on that account too.

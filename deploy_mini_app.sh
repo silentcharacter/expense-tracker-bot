@@ -59,7 +59,9 @@ gsutil -h "Cache-Control:no-cache,max-age=0" cp dist/index.html "gs://$BUCKET/in
 URL="https://storage.googleapis.com/$BUCKET/index.html"
 
 # Copy URL to clipboard for pasting into BotFather Main App URL
-if command -v pbcopy &>/dev/null; then
+if [ -n "${CI:-}" ]; then
+  : # no clipboard on CI runners
+elif command -v pbcopy &>/dev/null; then
   echo -n "$URL" | pbcopy
   echo "      URL copied to clipboard ✓"
 elif command -v xclip &>/dev/null; then

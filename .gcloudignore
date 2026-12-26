@@ -17,4 +17,5 @@ node_modules
 credentials.json
 oauth_client_secret.json
 scripts/
+gha-creds-*.json
 #!include:.gitignore

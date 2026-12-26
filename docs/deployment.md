@@ -441,7 +441,8 @@ PROJECT_NUMBER="$(gcloud projects describe $PROJECT --format='value(projectNumbe
 DEPLOYER="github-deployer@${PROJECT}.iam.gserviceaccount.com"
 POOL="projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/github"
 
-gcloud services enable iamcredentials.googleapis.com sts.googleapis.com --project=$PROJECT
+gcloud services enable iamcredentials.googleapis.com sts.googleapis.com \
+  cloudresourcemanager.googleapis.com --project=$PROJECT
 
 gcloud iam service-accounts create github-deployer --project=$PROJECT
 

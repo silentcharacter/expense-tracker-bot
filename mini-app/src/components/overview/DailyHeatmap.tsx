@@ -23,6 +23,8 @@ interface DailyHeatmapProps {
   /** ISO date string "YYYY-MM-DD" or null. */
   selectedDay: string | null;
   onDaySelect: (date: string | null) => void;
+  /** `expenses` has no recurring rows, so drop their legend entry. */
+  hideRecurring?: boolean;
 }
 
 interface DayStats {
@@ -119,6 +121,7 @@ export function DailyHeatmap({
   referenceMonth,
   selectedDay,
   onDaySelect,
+  hideRecurring = false,
 }: DailyHeatmapProps) {
   const { format } = useCurrency();
   const { hapticFeedback } = useTelegram();
@@ -217,17 +220,19 @@ export function DailyHeatmap({
           ))}
           <span>More</span>
         </div>
-        <div className="flex items-center gap-1">
-          <span
-            style={{
-              width: 10,
-              height: 10,
-              borderRadius: 2,
-              backgroundColor: "var(--heatmap-recurring)",
-            }}
-          />
-          <span>Recurring</span>
-        </div>
+        {!hideRecurring && (
+          <div className="flex items-center gap-1">
+            <span
+              style={{
+                width: 10,
+                height: 10,
+                borderRadius: 2,
+                backgroundColor: "var(--heatmap-recurring)",
+              }}
+            />
+            <span>Recurring</span>
+          </div>
+        )}
       </div>
     </div>
   );

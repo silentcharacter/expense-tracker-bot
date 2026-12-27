@@ -3,8 +3,8 @@
  * Modes:
  * - Month mode (filterDay=null): shows spent vs budget, progress bar relative to budget.
  * - Day mode (filterDay set): shows per-day totals, progress bar relative to day total.
- * - Amounts only (amountsOnly): totals of `expenses` for the day or month, no
- *   percentages or budgets, progress bar relative to the largest category.
+ * - No budgets (ignoreBudgets): totals of `expenses` for the day or month, with
+ *   percentages and progress bars relative to their overall total.
  *
  * Two click zones per row: the arrow toggles subcategory expansion, the row
  * body toggles the transaction filter. Subcategory click overrides parent.
@@ -27,8 +27,8 @@ interface CategoryBudgetListProps {
   filterDay: string | null;
   selected: CategoryFilter | null;
   onSelect: (filter: CategoryFilter | null) => void;
-  /** Sum `expenses` (e.g. a filtered list) and ignore budgets and percentages. */
-  amountsOnly?: boolean;
+  /** Sum `expenses` (e.g. a filtered list) and show shares of their total instead of budgets. */
+  ignoreBudgets?: boolean;
 }
 
 interface ExpenseTotals {
@@ -86,7 +86,7 @@ export function CategoryBudgetList({
   filterDay,
   selected,
   onSelect,
-  amountsOnly = false,
+  ignoreBudgets = false,
 }: CategoryBudgetListProps) {
   const { format, formatLive, displayMode, defaultCurrency } = useCurrency();
   const { hapticFeedback } = useTelegram();
@@ -99,8 +99,7 @@ export function CategoryBudgetList({
 
   const isDay = filterDay !== null;
   // Plain month mode shows the server's budget figures; the rest sums `expenses`.
-  const fromExpenses = isDay || amountsOnly;
-  const largest = Math.max(1, ...totals.byCategory.values());
+  const fromExpenses = isDay || ignoreBudgets;
 
   const getVisibleSubs = (cat: BudgetEntry) =>
     cat.subcategories.filter((sub) =>
@@ -207,7 +206,7 @@ export function CategoryBudgetList({
 
           const summed = totals.byCategory.get(cat.category) ?? 0;
           const summedDefault = totals.byCategoryDefault.get(cat.category) ?? 0;
-          const denom = amountsOnly ? largest : Math.max(1, totals.total);
+          const denom = Math.max(1, totals.total);
           const pct = fromExpenses ? (summed / denom) * 100 : cat.percentage;
           const barPct = Math.min(100, pct);
           const isHot = !fromExpenses && cat.budget > 0 && pct > 90;
@@ -261,7 +260,8 @@ export function CategoryBudgetList({
                             <span className="amount" style={{ color: "var(--app-text-primary)" }}>
                               {format({ base: summed, default: summedDefault }, 0)}
                             </span>
-                            {!amountsOnly && <> · {pct.toFixed(0)}%</>}
+                            {" · "}
+                            {pct.toFixed(0)}%
                           </>
                         ) : (
                           <>
@@ -301,7 +301,6 @@ export function CategoryBudgetList({
                       sub={sub}
                       parentColor={getCategoryColor(cat.category)}
                       fromExpenses={fromExpenses}
-                      amountsOnly={amountsOnly}
                       summed={totals.bySub.get(`${cat.category}/${sub.slug}`) ?? 0}
                       summedDefault={totals.bySubDefault.get(`${cat.category}/${sub.slug}`) ?? 0}
                       denom={denom}
@@ -329,7 +328,6 @@ interface SubRowProps {
   parentColor: string;
   /** Show `summed` instead of the server's month figures. */
   fromExpenses: boolean;
-  amountsOnly: boolean;
   summed: number;
   summedDefault: number;
   /** Amount that fills the bar when `fromExpenses` is set. */
@@ -346,7 +344,6 @@ function SubRow({
   sub,
   parentColor,
   fromExpenses,
-  amountsOnly,
   summed,
   summedDefault,
   denom,
@@ -387,7 +384,8 @@ function SubRow({
                 <span className="amount" style={{ color: "var(--app-text-primary)" }}>
                   {format({ base: summed, default: summedDefault }, 0)}
                 </span>
-                {!amountsOnly && <> · {pct.toFixed(0)}%</>}
+                {" · "}
+                {pct.toFixed(0)}%
               </>
             ) : (
               <>

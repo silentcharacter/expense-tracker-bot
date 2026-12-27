@@ -162,7 +162,8 @@ tests/test_config.yaml is committed to the repo and contains all required keys
 ## Overview "No recurring" Filter
 - The `All / No recurring` toggle on Overview is client-side: it drops `is_recurring` expenses
   from the heatmap, categories and transactions (TotalCard and Spending Pace are unaffected).
-  Categories are then summed from the expense list and show amounts only, no budget percentages.
+  Categories are then summed from the expense list and show their share of the
+  filtered total, not of the budget.
 - That needs the whole month, so `useMainData` pages through /api/expenses (`fetchAllExpenses`).
 
 ## Quick Expenses

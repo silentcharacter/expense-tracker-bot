@@ -91,7 +91,7 @@ export function OverviewTab({
         filterDay={filterDay}
         selected={filterCategory}
         onSelect={onSelectCategory}
-        amountsOnly={hideRecurring}
+        ignoreBudgets={hideRecurring}
       />
 
       <TransactionList

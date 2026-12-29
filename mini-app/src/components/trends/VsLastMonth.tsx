@@ -3,16 +3,11 @@
 import type { CategorySummary, SummaryResponse } from "../../api/types";
 import { useCurrency } from "../../context/CurrencyContext";
 import { getCategoryColor, getCategoryEmoji, getCategoryLabel } from "../../utils/categories";
+import { previousMonthLabel } from "../../utils/dates";
 import { formatPercent } from "../../utils/format";
 
 interface VsLastMonthProps {
   summary: SummaryResponse;
-}
-
-function previousMonthName(dateRange: { start: string }): string {
-  const d = new Date(dateRange.start + "T12:00:00");
-  d.setMonth(d.getMonth() - 1);
-  return d.toLocaleDateString(undefined, { month: "long" });
 }
 
 export function VsLastMonth({ summary }: VsLastMonthProps) {
@@ -24,7 +19,7 @@ export function VsLastMonth({ summary }: VsLastMonthProps) {
   if (categories.length === 0) return null;
 
   const sorted = [...categories].sort((a, b) => b.amount_base - a.amount_base);
-  const prevLabel = previousMonthName(summary.date_range);
+  const prevLabel = previousMonthLabel(summary.date_range.start, summary.previous_date_range);
 
   return (
     <div className="card">

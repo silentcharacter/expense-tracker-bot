@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import type { SummaryResponse } from "../../api/types";
 import { useCurrency } from "../../context/CurrencyContext";
 import { getCategoryEmoji, getCategoryLabel } from "../../utils/categories";
+import { previousMonthLabel } from "../../utils/dates";
 import { formatPercent } from "../../utils/format";
 import { InsightCard } from "../analytics/InsightCard";
 
@@ -19,24 +20,18 @@ interface InsightEntry {
   badgePositive?: boolean;
 }
 
-function previousMonthName(dateRange: { start: string }): string {
-  const d = new Date(dateRange.start + "T12:00:00");
-  d.setMonth(d.getMonth() - 1);
-  return d.toLocaleDateString(undefined, { month: "long" });
-}
-
 function buildInsights(
   summary: SummaryResponse,
   format: (amount: number, decimals?: number) => string,
 ): InsightEntry[] {
-  const prevMonth = previousMonthName(summary.date_range);
+  const prevMonth = previousMonthLabel(summary.date_range.start, summary.previous_date_range);
   const insights: InsightEntry[] = [];
 
   const withComparison = summary.by_category.filter(
     (c) => c.change_percent !== undefined && c.previous_amount_base !== undefined,
   );
 
-  // 1. Biggest decrease (below last month's pace)
+  // 1. Biggest decrease (vs the same part of last month)
   const biggestDecrease = [...withComparison]
     .filter((c) => (c.change_percent ?? 0) < -5)
     .sort((a, b) => (a.change_percent ?? 0) - (b.change_percent ?? 0))[0];
@@ -44,7 +39,7 @@ function buildInsights(
     const pct = Math.abs(biggestDecrease.change_percent ?? 0);
     insights.push({
       emoji: getCategoryEmoji(biggestDecrease.category),
-      title: `${getCategoryLabel(biggestDecrease.category)} is ${pct.toFixed(0)}% below ${prevMonth} pace`,
+      title: `${getCategoryLabel(biggestDecrease.category)} is ${pct.toFixed(0)}% below ${prevMonth}`,
       subtitle: `${format(biggestDecrease.previous_amount_base ?? 0, 0)} → ${format(biggestDecrease.amount_base, 0)}`,
       badge: formatPercent(biggestDecrease.change_percent ?? 0, true, 0),
       badgePositive: true,

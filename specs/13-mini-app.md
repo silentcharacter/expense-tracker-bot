@@ -156,7 +156,7 @@ Returns aggregated expense data for a period.
 
 **Query params:**
 - `period`: `today` | `week` | `month` | `year` (required)
-- `compare`: `true` | `false` — include previous period comparison (default: false)
+- `compare`: `true` | `false` — include previous period comparison (default: false). An unfinished period is compared with the same part of the previous one (Dec 1–29 vs Nov 1–29); `previous_date_range` holds the dates used
 
 **Response:**
 ```json
@@ -189,6 +189,10 @@ Returns aggregated expense data for a period.
     {"date": "2026-03-10", "amount_base": 42.10},
     {"date": "2026-03-11", "amount_base": 28.50}
   ],
+  "previous_date_range": {
+    "start": "2026-03-03",
+    "end": "2026-03-09"
+  },
   "comparison": {
     "previous_total": 312.00,
     "change_percent": -21.4,

@@ -247,21 +247,25 @@ def _period_dates(
 
 
 def _previous_period_dates(period: str, since: date, until: date) -> tuple[date, date]:
-    """Return the full previous period for comparison.
+    """Return the previous period to compare ``since..until`` against.
 
-    month — full previous calendar month (e.g. Apr → Mar 1–31).
-    year  — full previous calendar year (e.g. 2026 → Jan 1–Dec 31 2025).
-    week  — full previous week Mon–Sun.
-    today — yesterday.
+    An unfinished period is compared with the same stretch of the previous one
+    (Dec 1–29 → Nov 1–29), clamped to its length (Mar 1–30 → Feb 1–28).
+    A complete period is compared with the whole previous one (Feb → Jan 1–31).
     """
+    import calendar as _cal
+
     if period == "month":
-        prev_month_last = since - timedelta(days=1)
-        return prev_month_last.replace(day=1), prev_month_last
+        prev_last = since - timedelta(days=1)
+        is_complete = until.day == _cal.monthrange(until.year, until.month)[1]
+        prev_day = prev_last.day if is_complete else min(until.day, prev_last.day)
+        return prev_last.replace(day=1), prev_last.replace(day=prev_day)
     if period == "year":
-        return date(since.year - 1, 1, 1), date(since.year - 1, 12, 31)
+        prev_year = since.year - 1
+        last_day = _cal.monthrange(prev_year, until.month)[1]
+        return date(prev_year, 1, 1), date(prev_year, until.month, min(until.day, last_day))
     if period == "week":
-        prev_since = since - timedelta(weeks=1)
-        return prev_since, prev_since + timedelta(days=6)
+        return since - timedelta(weeks=1), until - timedelta(weeks=1)
     # today → yesterday
     yesterday = since - timedelta(days=1)
     return yesterday, yesterday
@@ -713,6 +717,10 @@ async def _api_summary(
         prev_records = sheets.get_transactions(
             user.spreadsheet_id, since=prev_since, until=prev_until, tz=user
         )
+        result["previous_date_range"] = {
+            "start": prev_since.isoformat(),
+            "end": prev_until.isoformat(),
+        }
         prev_total = sum(r.amount_base for r in prev_records)
         if prev_total > 0:
             change_pct = round((total_base - prev_total) / prev_total * 100, 1)

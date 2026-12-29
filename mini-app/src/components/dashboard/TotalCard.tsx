@@ -10,7 +10,7 @@
 import type { PeriodComparison } from "../../api/types";
 import { useCurrencyOptional } from "../../context/CurrencyContext";
 import { useUser } from "../../context/UserContext";
-import { addMonths, formatYmd, monthStart } from "../../utils/dates";
+import { monthStart, previousMonthLabel } from "../../utils/dates";
 import { fmt, formatPercent } from "../../utils/format";
 
 interface TotalCardProps {
@@ -26,6 +26,8 @@ interface TotalCardProps {
   budgetTotal?: number;
   budgetTotalDefault?: number;
   comparison?: PeriodComparison;
+  /** Dates the comparison covers; partial while the current month is running. */
+  previousDateRange?: { start: string; end: string };
   /** Legacy DashboardPage only — ignored when CurrencyProvider is mounted. */
   currency?: string;
   /** Legacy DashboardPage only — when omitted, the card shows the current month. */
@@ -57,15 +59,10 @@ function previousPeriodName(
   today: string,
   period?: string,
   dateRange?: { start: string; end: string },
+  previousDateRange?: { start: string; end: string },
 ): string {
-  if (dateRange && (!period || period === "month")) {
-    const start = new Date(dateRange.start + "T12:00:00");
-    const prev = new Date(start);
-    prev.setMonth(prev.getMonth() - 1);
-    return prev.toLocaleDateString(undefined, { month: "long" });
-  }
-  if (!period || !dateRange) {
-    return formatYmd(addMonths(monthStart(today), -1), { month: "long" });
+  if (!period || !dateRange || period === "month") {
+    return previousMonthLabel(dateRange?.start ?? monthStart(today), previousDateRange);
   }
   const start = new Date(dateRange.start + "T12:00:00");
   if (period === "today") return "yesterday";
@@ -86,6 +83,7 @@ export function TotalCard({
   budgetTotal,
   budgetTotalDefault,
   comparison,
+  previousDateRange,
   currency,
   period,
   dateRange,
@@ -106,7 +104,7 @@ export function TotalCard({
   const comparisonText = comparison
     ? `${formatPercent(Math.abs(comparison.change_percent), false, 0)} ${
         comparison.direction === "up" ? "more" : "less"
-      } than ${previousPeriodName(today, period, dateRange)}`
+      } than ${previousPeriodName(today, period, dateRange, previousDateRange)}`
     : null;
   const hasTotalBudget = budgetUsedPercent != null && budgetTotal != null && budgetTotal > 0;
   const hasDayToDayBudget =

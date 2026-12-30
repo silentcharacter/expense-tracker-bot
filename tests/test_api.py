@@ -223,6 +223,54 @@ async def test_summary_compare(mock_sheets, mock_registry) -> None:
     assert cmp["direction"] == "down"
 
 
+@pytest.mark.parametrize(
+    ("period", "since", "until", "expected"),
+    [
+        # Unfinished: same stretch of the previous period, clamped to its length.
+        ("month", date(2026, 12, 1), date(2026, 12, 29), (date(2026, 11, 1), date(2026, 11, 29))),
+        ("month", date(2026, 1, 1), date(2026, 1, 5), (date(2025, 12, 1), date(2025, 12, 5))),
+        ("month", date(2026, 3, 1), date(2026, 3, 30), (date(2026, 2, 1), date(2026, 2, 28))),
+        ("week", date(2026, 12, 28), date(2026, 12, 29), (date(2026, 12, 21), date(2026, 12, 22))),
+        ("year", date(2028, 1, 1), date(2028, 2, 29), (date(2027, 1, 1), date(2027, 2, 28))),
+        # Complete: the whole previous period.
+        ("month", date(2026, 12, 1), date(2026, 12, 31), (date(2026, 11, 1), date(2026, 11, 30))),
+        ("month", date(2026, 2, 1), date(2026, 2, 28), (date(2026, 1, 1), date(2026, 1, 31))),
+        ("week", date(2026, 12, 21), date(2026, 12, 27), (date(2026, 12, 14), date(2026, 12, 20))),
+        ("year", date(2026, 1, 1), date(2026, 12, 31), (date(2025, 1, 1), date(2025, 12, 31))),
+    ],
+)
+def test_previous_period_dates(
+    period: str, since: date, until: date, expected: tuple[date, date]
+) -> None:
+    from api.routes import _previous_period_dates
+
+    assert _previous_period_dates(period, since, until) == expected
+
+
+@pytest.mark.parametrize(
+    ("offset", "expected"),
+    [("0", ("2026-11-01", "2026-11-29")), ("-1", ("2026-10-01", "2026-10-31"))],
+)
+async def test_summary_compare_month_range(
+    mock_sheets, mock_registry, offset: str, expected: tuple[str, str]
+) -> None:
+    """The running month is compared to date; a past month to the whole previous one."""
+    mock_sheets.get_recurring.return_value = []
+    with _frozen_date(2026, 12, 29):
+        body, status = await _call(
+            "GET", "/api/summary", mock_sheets, mock_registry,
+            args={"period": "month", "compare": "true", "offset": offset},
+        )
+    assert status == 200
+    assert body["previous_date_range"] == {"start": expected[0], "end": expected[1]}
+    ranges = [
+        (c.kwargs["since"].isoformat(), c.kwargs["until"].isoformat())
+        for c in mock_sheets.get_transactions.call_args_list
+        if "since" in c.kwargs
+    ]
+    assert expected in ranges
+
+
 async def test_summary_includes_default_currency_rate(mock_sheets, mock_registry, mock_currency) -> None:
     """Summary always includes default_currency and default_currency_rate fields."""
     mock_sheets.get_transactions.return_value = []

@@ -212,6 +212,7 @@ export function MainPage() {
                 budgetTotal={budgetTotal}
                 budgetTotalDefault={budgetTotalDefault}
                 comparison={summary.comparison}
+                previousDateRange={summary.previous_date_range}
                 dateRange={summary.date_range}
               />
             ) : (

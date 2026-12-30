@@ -148,3 +148,22 @@ export function formatYmd(ymd: string, options: Intl.DateTimeFormatOptions): str
     timeZone: "UTC",
   });
 }
+
+/**
+ * Label of the month a summary is compared with: "November" when the whole
+ * month is used, "Nov 1 – 29" when only the matching part of it is.
+ */
+export function previousMonthLabel(
+  currentStart: string,
+  previousRange?: { start: string; end: string },
+): string {
+  if (previousRange && previousRange.end !== monthEnd(previousRange.start)) {
+    const toDate = (ymd: string) => new Date(`${ymd}T12:00:00Z`);
+    return new Intl.DateTimeFormat(undefined, {
+      month: "short",
+      day: "numeric",
+      timeZone: "UTC",
+    }).formatRange(toDate(previousRange.start), toDate(previousRange.end));
+  }
+  return formatYmd(addMonths(currentStart, -1), { month: "long" });
+}

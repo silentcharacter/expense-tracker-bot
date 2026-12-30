@@ -159,6 +159,12 @@ tests/test_config.yaml is committed to the repo and contains all required keys
   (`jobs.recurring_cron.is_recurring_pending`). A template created after its day is not counted
   until next month. The Budget tab's "Total recurring /mo" is still the sum of all templates.
 
+## Previous-Period Comparison
+- `/api/summary?compare=true` compares an unfinished period with the same part of the previous
+  one (Dec 1–29 vs Nov 1–29), and a complete period with the whole previous one
+  (`_previous_period_dates`). `previous_date_range` carries the dates used; Mini App labels
+  come from it via `previousMonthLabel`.
+
 ## Overview "No recurring" Filter
 - The `All / No recurring` toggle on Overview is client-side: it drops `is_recurring` expenses
   from the heatmap, categories and transactions (TotalCard and Spending Pace are unaffected).

@@ -67,6 +67,8 @@ export interface SummaryResponse {
   by_currency: CurrencySummary[];
   daily_totals: DailyTotal[];
   comparison?: PeriodComparison;
+  /** Dates behind `comparison` and `previous_amount_base`; partial while the period runs. */
+  previous_date_range?: { start: string; end: string };
   days_remaining?: number;
   /** Present only on a trip-scoped summary (GET /api/trips/:id/summary). */
   trip?: TripEntry;

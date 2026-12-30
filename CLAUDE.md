@@ -47,6 +47,7 @@ expense-bot/
 │   ├── sheets.py            #   Legacy Sheets backend (STORAGE_BACKEND=sheets)
 │   ├── user_registry.py     #   Registration, user provisioning
 │   ├── currency.py          #   FX rates (ExchangeRate-API) with 24h cache
+│   ├── preloaded_storage.py #   One transactions read shared within an API request
 │   ├── trip_service.py      #   Active-trip resolution and per-trip totals
 │   └── auth.py              #   Telegram Mini App initData HMAC validation
 ├── models/                  # Pydantic models
@@ -62,12 +63,13 @@ expense-bot/
 │   │   ├── pages/           #   Dashboard, Analytics, Budget, History, Settings
 │   │   ├── components/      #   analytics/, dashboard/, layout/, shared/
 │   │   ├── context/         #   ThemeContext, UserContext
-│   │   ├── hooks/           #   useSummary, useTelegram
+│   │   ├── hooks/           #   useMainData, useSummary, useTelegram
 │   │   └── utils/
 │   ├── package.json
 │   └── vite.config.ts
 ├── tests/                   # pytest + pytest-asyncio
 │   ├── test_api.py          #   Mini App API routes
+│   ├── test_bootstrap.py    #   /api/bootstrap parity with separate endpoints, gzip
 │   ├── test_auth.py         #   initData validation
 │   ├── test_budget_alerts.py
 │   ├── test_trips.py        #   Trip model, trip_service, /api/trips, /trip command
@@ -170,7 +172,7 @@ tests/test_config.yaml is committed to the repo and contains all required keys
   from the heatmap, categories and transactions (TotalCard and Spending Pace are unaffected).
   Categories are then summed from the expense list and show their share of the
   filtered total, not of the budget.
-- That needs the whole month, so `useMainData` pages through /api/expenses (`fetchAllExpenses`).
+- That needs the whole month, so `/api/bootstrap` returns every expense of it, unpaginated.
 
 ## Quick Expenses
 - One-tap presets (`models/quick_expense.QuickExpense`), max 9, stored as the
@@ -188,10 +190,24 @@ tests/test_config.yaml is committed to the repo and contains all required keys
 - A reply keyboard only changes when a message carries it: `PUT /api/quick-expenses`
   makes the bot send one (`handlers.quick.send_keyboard_update`).
 
+## Mini App Loading
+- The main screen loads from one request, `GET /api/bootstrap?offset=N` (settings, summary, budgets,
+  expenses, recurring, trips). The function handles one request at a time (bursts get 503), so do
+  not split it back into parallel calls. It shares one transactions read via
+  `services/preloaded_storage.PreloadedStorage`; its blocks come from the same `_*_data` helpers
+  as the separate endpoints.
+- `useMainData` is stale-while-revalidate: months are fresh in memory for 60 s, and the last
+  current-month response is kept in localStorage per Telegram user (`api/cache.ts`), shown at launch
+  and always revalidated. Bump `SNAPSHOT_PREFIX` when the `BootstrapResponse` shape changes.
+- Firestore reads put date bounds / `trip_id` into the query; never read the whole collection for a
+  period. `trip_id=""` is filtered in memory (old documents lack the field).
+- Recharts and Sentry are separate lazy chunks: do not import them statically from the main bundle.
+- `deploy_mini_app.sh` stores text assets gzipped (GCS does not compress on the fly).
+
 ## Mini App API
 - Auth: `Authorization: tma <initData>` header, HMAC validated via bot token
 - Single Cloud Function serves both Telegram webhook (POST /) and Mini App REST (/api/*)
-- Endpoints: GET/PUT /api/settings, GET /api/summary, GET /api/expenses, DELETE /api/expenses/:id, GET/PUT /api/budgets
+- Endpoints: GET /api/bootstrap, GET/PUT /api/settings, GET /api/summary, GET /api/expenses, DELETE /api/expenses/:id, GET/PUT /api/budgets
 - Trips: GET/POST /api/trips, PUT/DELETE /api/trips/:id, POST /api/trips/:id/assign, GET /api/trips/:id/summary
 - Quick expenses: GET/PUT /api/quick-expenses (PUT replaces the whole list)
 - Trip filters: `trip_id` on /api/summary, /api/expenses (`none` = home only) and /api/export

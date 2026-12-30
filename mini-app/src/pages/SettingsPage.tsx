@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useUser } from "../context/UserContext";
+import { clearCache } from "../api/cache";
 import { updateSettings, exportExpenses, clearAllExpenses } from "../api/settings";
 import { SettingsRow } from "../components/settings/SettingsRow";
 import { ToggleRow } from "../components/settings/ToggleRow";
@@ -251,6 +252,7 @@ export function SettingsPage() {
     setClearLoading(true);
     try {
       await clearAllExpenses();
+      clearCache({ snapshot: true });
       setDialog(null);
       await refreshUser();
     } finally {

@@ -5,7 +5,7 @@
  * `refetch` on MainPage's useMainData so the rest of the app sees fresh data.
  */
 
-import { useState } from "react";
+import { Suspense, lazy, useState } from "react";
 import { updateBudgets } from "../../api/budgets";
 import { createCategory, createSubcategory, deleteCategory, deleteSubcategory } from "../../api/categories";
 import { addRecurring, deleteRecurring, logRecurring, updateRecurring } from "../../api/recurring";
@@ -18,11 +18,19 @@ import type {
 } from "../../api/types";
 import { useTelegram } from "../../hooks/useTelegram";
 import { getCategoryEmoji } from "../../utils/categories";
-import { BudgetAllocationChart } from "../budget/BudgetAllocationChart";
 import { BudgetCategories } from "../budget/BudgetCategories";
 import { BudgetSummaryCard } from "../budget/BudgetSummaryCard";
 import { RecurringDrawer } from "../budget/RecurringDrawer";
 import { RecurringSection } from "../budget/RecurringSection";
+import { SkeletonBlock } from "../shared/Skeleton";
+
+// Recharts is over half of the bundle and only this chart needs it. If the chunk
+// cannot be loaded, the tab renders without the chart.
+const BudgetAllocationChart = lazy(() =>
+  import("../budget/BudgetAllocationChart")
+    .then((m) => ({ default: m.BudgetAllocationChart }))
+    .catch(() => ({ default: () => null })),
+);
 
 interface BudgetTabProps {
   budgets: BudgetsResponse | null;
@@ -97,7 +105,9 @@ export function BudgetTab({ budgets, recurring, refetch }: BudgetTabProps) {
         totalSpent={budgets?.total_spent ?? 0}
         totalSpentTrip={budgets?.total_spent_trip ?? 0}
       />
-      <BudgetAllocationChart budgets={entries} />
+      <Suspense fallback={<SkeletonBlock height={220} className="rounded-xl mb-3" />}>
+        <BudgetAllocationChart budgets={entries} />
+      </Suspense>
       <BudgetCategories
         budgets={entries}
         onEditSubcategory={handleEditSub}

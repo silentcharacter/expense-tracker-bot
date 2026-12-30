@@ -52,9 +52,19 @@ gsutil iam ch allUsers:objectViewer "gs://$BUCKET"
 
 # 5) Upload build
 echo "[5/6] Uploading dist/ to gs://$BUCKET..."
-gsutil -m -h "Cache-Control:public,max-age=3600" cp -r dist/* "gs://$BUCKET/"
-# index.html should not be cached aggressively (it references hashed assets)
-gsutil -h "Cache-Control:no-cache,max-age=0" cp dist/index.html "gs://$BUCKET/index.html"
+# GCS does not compress on the fly: -z stores these types gzipped. File names in
+# assets/ contain a content hash, so they never change and can be cached for good.
+GZIP_EXT="js,css,html,svg,json,map"
+gsutil -m -h "Cache-Control:public,max-age=31536000,immutable" \
+  cp -r -z "$GZIP_EXT" dist/assets "gs://$BUCKET/"
+# Everything else in dist/ (from mini-app/public, if any) has a stable name.
+find dist -mindepth 1 -maxdepth 1 ! -name assets ! -name index.html -print0 |
+  while IFS= read -r -d '' item; do
+    gsutil -m -h "Cache-Control:public,max-age=3600" cp -r -z "$GZIP_EXT" "$item" "gs://$BUCKET/"
+  done
+# Last, so it never references assets that are not uploaded yet; never cached.
+gsutil -h "Cache-Control:no-cache,max-age=0" \
+  cp -z "$GZIP_EXT" dist/index.html "gs://$BUCKET/index.html"
 
 URL="https://storage.googleapis.com/$BUCKET/index.html"
 

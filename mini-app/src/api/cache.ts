@@ -1,50 +1,70 @@
-/** TTL cache backed by sessionStorage.
+/** Two-level cache for main-screen data.
  *
- * Keys are prefixed with a version tag so we can invalidate every cached
- * bundle at once by bumping the prefix when the shape changes. All access
- * is wrapped in try/catch because Telegram's WebView can refuse storage.
+ * - Memory: every viewed month, treated as fresh for a minute, so switching
+ *   between months does not refetch.
+ * - localStorage: the last current-month response, so the next app launch can
+ *   paint immediately while fresh data loads. It is always revalidated, because
+ *   expenses are also added from the chat between launches.
+ *
+ * The snapshot is stored per Telegram user. Storage access is wrapped in
+ * try/catch because Telegram's WebView can refuse it.
  */
 
-const TTL_MS = 60 * 1000;
-const PREFIX = "expbot:cache:v2:";
+import type { BootstrapResponse } from "./types";
 
-interface Entry<T> {
-  data: T;
+const FRESH_MS = 60 * 1000;
+/** Bump the version when the shape of BootstrapResponse changes. */
+const SNAPSHOT_PREFIX = "expbot:snapshot:v1:";
+
+interface Entry {
+  data: BootstrapResponse;
   ts: number;
 }
 
-export function getCached<T>(key: string): T | null {
+const memory = new Map<string, Entry>();
+
+export function getCached(key: string): { data: BootstrapResponse; isFresh: boolean } | null {
+  const entry = memory.get(key);
+  return entry ? { data: entry.data, isFresh: Date.now() - entry.ts <= FRESH_MS } : null;
+}
+
+export function setCached(key: string, data: BootstrapResponse): void {
+  memory.set(key, { data, ts: Date.now() });
+}
+
+function snapshotKey(): string | null {
+  const id = window.Telegram?.WebApp?.initDataUnsafe?.user?.id;
+  return id ? SNAPSHOT_PREFIX + id : null;
+}
+
+export function readSnapshot(): BootstrapResponse | null {
+  const key = snapshotKey();
+  if (!key) return null;
   try {
-    const raw = sessionStorage.getItem(PREFIX + key);
-    if (!raw) return null;
-    const entry = JSON.parse(raw) as Entry<T>;
-    if (Date.now() - entry.ts > TTL_MS) {
-      sessionStorage.removeItem(PREFIX + key);
-      return null;
-    }
-    return entry.data;
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as BootstrapResponse) : null;
   } catch {
     return null;
   }
 }
 
-export function setCached<T>(key: string, data: T): void {
+export function writeSnapshot(data: BootstrapResponse): void {
+  const key = snapshotKey();
+  if (!key) return;
   try {
-    const entry: Entry<T> = { data, ts: Date.now() };
-    sessionStorage.setItem(PREFIX + key, JSON.stringify(entry));
+    localStorage.setItem(key, JSON.stringify(data));
   } catch {
-    /* quota exceeded or storage disabled — silent no-op */
+    /* quota exceeded or storage disabled — next launch just loads normally */
   }
 }
 
-export function clearCache(): void {
+/** Forget cached months; `snapshot` also removes the copy kept on the device. */
+export function clearCache({ snapshot = false } = {}): void {
+  memory.clear();
+  const key = snapshot ? snapshotKey() : null;
+  if (!key) return;
   try {
-    const keys: string[] = [];
-    for (let i = 0; i < sessionStorage.length; i++) {
-      const k = sessionStorage.key(i);
-      if (k && k.startsWith(PREFIX)) keys.push(k);
-    }
-    keys.forEach((k) => sessionStorage.removeItem(k));
+    localStorage.removeItem(key);
   } catch {
     /* ignore */
   }

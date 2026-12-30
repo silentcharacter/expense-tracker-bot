@@ -54,6 +54,9 @@ class FakeStorage:
         out.sort(key=lambda r: r.timestamp, reverse=True)
         return out[:limit] if limit else out
 
+    def get_trip_transactions(self, user_id):
+        return [r for r in self.records.values() if r.trip_id]
+
     def update_transaction(self, user_id, expense_id, updates):
         record = self.records.get(expense_id)
         if record is None:

@@ -1,40 +1,20 @@
-/** Fetch every piece of data the single-page redesign needs, in parallel.
+/** Everything the single-page UI shows for one month, from GET /api/bootstrap.
  *
- * MainPage renders Overview / Trends / Budget sub-tabs from the same data set,
- * so it's cheaper (and simpler) to load everything once on mount instead of
- * each sub-tab re-fetching what it needs.
- *
- * Bundles are cached per-monthOffset in sessionStorage (10-min TTL). Any
- * mutation calls `refetch()` which clears every cached month before reloading.
+ * Stale-while-revalidate: a cached month (or, right after launch, the snapshot
+ * of the last session) is shown at once and replaced when the response arrives.
+ * `isLoading` is true during any fetch; check `summary` for "nothing to show yet".
  */
 
-import { useCallback, useEffect, useState } from "react";
-import { fetchBudgets } from "../api/budgets";
-import { clearCache, getCached, setCached } from "../api/cache";
-import { fetchCategories } from "../api/categories";
-import { fetchAllExpenses } from "../api/expenses";
-import { fetchRecurring } from "../api/recurring";
-import { fetchSummary } from "../api/summary";
-import { fetchTrips } from "../api/trips";
-import { useUser } from "../context/UserContext";
-import { addMonths, monthEnd, monthStart } from "../utils/dates";
-import type {
-  BudgetsResponse,
-  CategoriesResponse,
-  ExpensesResponse,
-  RecurringResponse,
-  SummaryResponse,
-  TripsResponse,
-} from "../api/types";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { fetchBootstrap } from "../api/bootstrap";
+import { clearCache, getCached, readSnapshot, setCached, writeSnapshot } from "../api/cache";
+import type { BootstrapResponse, UserSettings } from "../api/types";
+import { effectiveTimezone, useUser } from "../context/UserContext";
+import { addMonths, monthStart } from "../utils/dates";
 
-export interface MainData {
-  summary: SummaryResponse | null;
-  budgets: BudgetsResponse | null;
-  expenses: ExpensesResponse | null;
-  categories: CategoriesResponse | null;
-  recurring: RecurringResponse | null;
-  trips: TripsResponse | null;
-}
+export type MainData = {
+  [K in "summary" | "budgets" | "expenses" | "recurring" | "trips"]: BootstrapResponse[K] | null;
+};
 
 export interface UseMainDataResult extends MainData {
   isLoading: boolean;
@@ -46,75 +26,76 @@ const EMPTY: MainData = {
   summary: null,
   budgets: null,
   expenses: null,
-  categories: null,
   recurring: null,
   trips: null,
 };
 
-/** Month range for `offset` months from the user's current month (user "today"). */
-function monthBounds(offset: number, today: string): { since: string; until: string } {
-  const first = addMonths(monthStart(today), offset);
-  return { since: first, until: monthEnd(first) };
+/** Amounts depend on the currencies, day grouping on the timezone. */
+function cacheKey(settings: UserSettings | null, month: string): string {
+  return [settings?.base_currency, settings?.default_currency, effectiveTimezone(settings), month].join(":");
 }
 
-function cacheKey(offset: number, tz: string, today: string): string {
-  // Keyed by timezone and user-day so a zone change never serves stale months.
-  return `main:${tz}:${today}:${offset}`;
-}
-
-async function fetchBundle(monthOffset: number, today: string): Promise<MainData> {
-  const { since, until } = monthBounds(monthOffset, today);
-  // Sequential requests: Cloud Function concurrency=1; parallel bursts cause 503s.
-  const summary = await fetchSummary("month", true, monthOffset);
-  const budgets = await fetchBudgets(monthOffset);
-  const expenses = await fetchAllExpenses({ since, until });
-  const categories = await fetchCategories();
-  const recurring = await fetchRecurring();
-  // Trips are optional: the Sheets backend answers 501, and the rest of the
-  // page must still render.
-  const trips = await fetchTrips().catch(() => null);
-  return { summary, budgets, expenses, categories, recurring, trips };
+/** The month's cached data, falling back to last session's snapshot if it is that month. */
+function lookup(key: string, month: string): ReturnType<typeof getCached> {
+  const cached = getCached(key);
+  if (cached) return cached;
+  const snapshot = readSnapshot();
+  if (!snapshot || snapshot.summary.date_range.start !== month) return null;
+  return cacheKey(snapshot.settings, month) === key ? { data: snapshot, isFresh: false } : null;
 }
 
 export function useMainData(monthOffset = 0): UseMainDataResult {
-  const { timezone, today, isLoading: userLoading } = useUser();
-  const [data, setData] = useState<MainData>(EMPTY);
+  const { user, today, applySettings } = useUser();
+  const month = addMonths(monthStart(today), monthOffset);
+  const key = cacheKey(user, month);
+
+  const [data, setData] = useState<MainData>(() => lookup(key, month)?.data ?? EMPTY);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  /** Only the latest request may touch state: older ones can predate a mutation. */
+  const latestRequest = useRef(0);
 
-  const loadFresh = useCallback(async () => {
+  const load = useCallback(async () => {
+    const request = ++latestRequest.current;
     setIsLoading(true);
     setError(null);
     try {
-      const bundle = await fetchBundle(monthOffset, today);
+      const bundle = await fetchBootstrap(monthOffset);
+      if (request !== latestRequest.current) return;
+      // Cache first: new settings change `key`, and the effect must then find this entry.
+      setCached(cacheKey(bundle.settings, bundle.summary.date_range.start), bundle);
+      if (monthOffset === 0) writeSnapshot(bundle);
+      applySettings(bundle.settings);
       setData(bundle);
-      setCached(cacheKey(monthOffset, timezone, today), bundle);
     } catch (err) {
+      if (request !== latestRequest.current) return;
       setError(err instanceof Error ? err.message : "Failed to load data");
+      applySettings(null);
     } finally {
-      setIsLoading(false);
+      if (request === latestRequest.current) setIsLoading(false);
     }
-  }, [monthOffset, timezone, today]);
+  }, [monthOffset, applySettings]);
+
+  // `load` changes identity with the month; the effect below must depend on `key` alone.
+  const loadRef = useRef(load);
+  loadRef.current = load;
 
   const refetch = useCallback(async () => {
     clearCache();
-    await loadFresh();
-  }, [loadFresh]);
+    await loadRef.current();
+  }, []);
 
   useEffect(() => {
-    // Wait until settings have settled (success or failure) so the first
-    // fetch uses the user's timezone, not a brief device-zone fallback.
-    if (userLoading) return;
-    const cached = getCached<MainData>(cacheKey(monthOffset, timezone, today));
-    if (cached) {
-      setData(cached);
+    const cached = lookup(key, month);
+    setData(cached?.data ?? EMPTY);
+    if (cached?.isFresh) {
+      latestRequest.current++; // drop a response still in flight for another month
       setError(null);
       setIsLoading(false);
       return;
     }
-    setData(EMPTY);
-    void loadFresh();
-  }, [monthOffset, timezone, today, loadFresh, userLoading]);
+    void loadRef.current();
+  }, [key, month]);
 
   useEffect(() => {
     function onVisible() {
@@ -124,5 +105,6 @@ export function useMainData(monthOffset = 0): UseMainDataResult {
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [refetch]);
 
-  return { ...data, isLoading, error, refetch };
+  const { summary, budgets, expenses, recurring, trips } = data;
+  return { summary, budgets, expenses, recurring, trips, isLoading, error, refetch };
 }

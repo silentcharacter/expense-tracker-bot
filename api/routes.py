@@ -37,6 +37,7 @@ from models.quick_expense import QUICK_EXPENSES_LIMIT, QuickExpense, find_duplic
 from models.trip import Trip
 from services.auth import validate_init_data
 from services.currency import CurrencyService
+from services.preloaded_storage import PreloadedStorage
 from services.storage import get_storage
 from services.trip_service import resolve_active_trip, trip_totals
 from services.user_registry import UserRegistry, get_registry, invalidate_user
@@ -124,7 +125,9 @@ async def _dispatch(request: flask.Request, user: User) -> tuple:
     path = request.path.removeprefix("/api")
     method = request.method
 
-    if path == "/summary" and method == "GET":
+    if path == "/bootstrap" and method == "GET":
+        return await _api_bootstrap(request, user)
+    elif path == "/summary" and method == "GET":
         return await _api_summary(request, user)
     elif path == "/expenses" and method == "GET":
         return await _api_expenses_list(request, user)
@@ -482,6 +485,64 @@ async def _compute_spending_pace(
     }
 
 
+# ── GET /api/bootstrap ──────────────────────────────────────────────────────
+
+
+async def _api_bootstrap(request: flask.Request, user: User) -> tuple:
+    """Everything the Mini App's main screen shows for one month, in one response.
+
+    ``offset`` is 0 for the user's current month, -1 for the previous one, etc.
+    The function handles one request at a time, so separate calls would queue up;
+    here they also share a single Firestore read of the transactions.
+    """
+    import calendar as _cal
+
+    try:
+        offset = min(int(request.args.get("offset", "0")), 0)
+    except ValueError:
+        return jsonify({"error": "offset must be an integer"}), 400
+
+    since, until = _period_dates("month", offset, user)
+    month_end = since.replace(day=_cal.monthrange(since.year, since.month)[1])
+    prev_since, _ = _previous_period_dates("month", since, until)
+    sheets = PreloadedStorage(
+        _get_sheets(), user.spreadsheet_id, prev_since, month_end, user
+    )
+
+    try:
+        trips = await _trips_data(sheets, user)
+    except NotImplementedError:
+        trips = None  # Sheets backend
+    except Exception as exc:
+        logger.warning("Could not load trips for bootstrap: %s", exc)
+        trips = None
+
+    # Up to the end of the month: expenses can be dated in the future.
+    records = sheets.get_transactions(
+        user.spreadsheet_id, since=since, until=month_end, tz=user
+    )
+    rate = await _base_to_default_rate(user)
+
+    return jsonify({
+        "summary": await _summary_data(
+            sheets, user, "month", offset, since, until, compare=True
+        ),
+        "budgets": await _budgets_data(sheets, user, since, until),
+        "expenses": {
+            "expenses": [
+                _record_to_dict(r, user.default_currency, rate, user) for r in records
+            ],
+            "total": len(records),
+            "limit": len(records),
+            "offset": 0,
+        },
+        "recurring": await _recurring_data(sheets, user),
+        "trips": trips,
+        # Last: loading trips may clear a finished active trip on the user.
+        "settings": _settings_data(user),
+    }), 200
+
+
 # ── GET /api/summary ────────────────────────────────────────────────────────
 
 
@@ -526,6 +587,22 @@ async def _api_summary(
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
 
+    return jsonify(
+        await _summary_data(sheets, user, period, offset, since, until, compare, trip)
+    ), 200
+
+
+async def _summary_data(
+    sheets,
+    user: User,
+    period: str,
+    offset: int,
+    since: date,
+    until: date,
+    compare: bool,
+    trip: Optional[Trip] = None,
+) -> dict:
+    """Aggregate ``since..until`` (or one trip) into the summary payload."""
     records = sheets.get_transactions(
         user.spreadsheet_id,
         since=since,
@@ -751,7 +828,7 @@ async def _api_summary(
             timeutil.user_today(user),
         )
 
-    return jsonify(result), 200
+    return result
 
 
 # ── GET /api/expenses ───────────────────────────────────────────────────────
@@ -929,7 +1006,11 @@ async def _api_budgets_get(request: flask.Request, user: User) -> tuple:
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    sheets = _get_sheets()
+    return jsonify(await _budgets_data(_get_sheets(), user, since, until)), 200
+
+
+async def _budgets_data(sheets, user: User, since: date, until: date) -> dict:
+    """Budget vs. spending per category and subcategory for ``since..until``."""
     all_categories = sheets.get_categories(user.spreadsheet_id)
     # Budgets measure everything that left the account, trips included; the trip
     # share is reported separately so a category over budget can be explained.
@@ -1022,14 +1103,14 @@ async def _api_budgets_get(request: flask.Request, user: User) -> tuple:
     total_spent = round(sum(r.amount_base for r in records), 4)
     total_spent_trip = round(sum(r.amount_base for r in records if r.trip_id), 4)
 
-    return jsonify({
+    return {
         "base_currency": user.base_currency,
         "month": since.strftime("%Y-%m"),
         "total_budget": total_budget,
         "total_spent": total_spent,
         "total_spent_trip": total_spent_trip,
         "budgets": result_budgets,
-    }), 200
+    }
 
 
 # ── PUT /api/budgets ────────────────────────────────────────────────────────
@@ -1059,7 +1140,11 @@ async def _api_budgets_update(request: flask.Request, user: User) -> tuple:
 
 
 def _api_settings_get(user: User) -> tuple:
-    return jsonify({
+    return jsonify(_settings_data(user)), 200
+
+
+def _settings_data(user: User) -> dict:
+    return {
         "telegram_id": user.telegram_id,
         "display_name": user.display_name,
         "username": user.username,
@@ -1078,7 +1163,7 @@ def _api_settings_get(user: User) -> tuple:
         "timezone": timeutil.user_timezone_name(user),
         "timezone_is_default": not user.timezone,
         "today": timeutil.user_today(user).isoformat(),
-    }), 200
+    }
 
 
 # ── PUT /api/settings ───────────────────────────────────────────────────────
@@ -1410,23 +1495,27 @@ async def _base_to_default_rate(user: User) -> float | None:
 
 async def _api_trips_get(user: User) -> tuple:
     """GET /api/trips — every trip with its totals, newest first."""
-    sheets = _get_sheets()
     try:
-        trips = sheets.get_trips(user.spreadsheet_id)
+        return jsonify(await _trips_data(_get_sheets(), user)), 200
     except NotImplementedError:
         return jsonify({"error": "trips require the firestore backend"}), 501
 
+
+async def _trips_data(sheets, user: User) -> dict:
+    """Trip list payload. Raises NotImplementedError on the Sheets backend."""
+    trips = sheets.get_trips(user.spreadsheet_id)
+
     # One read, grouped in memory: a query per trip would be N round-trips.
     by_trip: dict[str, list[ExpenseRecord]] = defaultdict(list)
-    for r in sheets.get_transactions(user.spreadsheet_id):
-        if r.trip_id:
+    if trips:
+        for r in sheets.get_trip_transactions(user.spreadsheet_id):
             by_trip[r.trip_id].append(r)
 
     rate = await _base_to_default_rate(user)
     # resolve_active_trip also clears the pointer when the trip is gone or over.
     active = resolve_active_trip(sheets, user, timeutil.user_today(user))
     active_id = active.id if active else ""
-    return jsonify({
+    return {
         "base_currency": user.base_currency,
         "default_currency": user.default_currency,
         "default_currency_rate": rate,
@@ -1434,7 +1523,7 @@ async def _api_trips_get(user: User) -> tuple:
         "trips": [
             _trip_entry(t, by_trip.get(t.id, []), active_id, rate, timeutil.user_today(user)) for t in trips
         ],
-    }), 200
+    }
 
 
 async def _api_trip_create(request: flask.Request, user: User) -> tuple:
@@ -1650,7 +1739,11 @@ async def _api_trip_assign(request: flask.Request, user: User, trip_id: str) -> 
 
 async def _api_recurring_get(user: User) -> tuple:
     """Return all recurring expense entries with amounts converted to base currency."""
-    sheets = _get_sheets()
+    return jsonify(await _recurring_data(_get_sheets(), user)), 200
+
+
+async def _recurring_data(sheets, user: User) -> dict:
+    """Recurring templates with amounts converted to the base currency."""
     currency = _get_currency()
     rows = sheets.get_recurring(user.spreadsheet_id)
     base_cur = user.base_currency.upper()
@@ -1686,12 +1779,12 @@ async def _api_recurring_get(user: User) -> tuple:
             "day_of_month": int(row.get("day_of_month", 1) or 1),
         })
 
-    return jsonify({
+    return {
         "base_currency": user.base_currency,
         "default_currency": user.default_currency,
         "items": items,
         "total": round(total_base, 4),
-    }), 200
+    }
 
 
 # ── POST /api/recurring ──────────────────────────────────────────────────────

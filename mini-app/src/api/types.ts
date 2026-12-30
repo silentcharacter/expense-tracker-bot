@@ -360,3 +360,17 @@ export interface QuickExpensesResponse {
   items: QuickExpense[];
   limit: number;
 }
+
+// ── Bootstrap ─────────────────────────────────────────────────────────────────
+
+/** GET /api/bootstrap: everything the main screen shows for one month. */
+export interface BootstrapResponse {
+  settings: UserSettings;
+  summary: SummaryResponse;
+  budgets: BudgetsResponse;
+  /** Every expense of the month (not paginated). */
+  expenses: ExpensesResponse;
+  recurring: RecurringResponse;
+  /** null when trips are unavailable (Sheets backend). */
+  trips: TripsResponse | null;
+}

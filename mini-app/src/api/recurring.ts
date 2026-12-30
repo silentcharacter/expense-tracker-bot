@@ -1,10 +1,6 @@
 import { api, ApiError } from "./client";
 import type { RecurringResponse, AddRecurringRequest, UpdateRecurringRequest } from "./types";
 
-export function fetchRecurring(): Promise<RecurringResponse> {
-  return api.get<RecurringResponse>("/recurring");
-}
-
 export function addRecurring(entry: AddRecurringRequest): Promise<RecurringResponse> {
   return api.post<RecurringResponse>("/recurring", entry);
 }

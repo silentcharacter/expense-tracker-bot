@@ -22,23 +22,6 @@ export function fetchExpenses(params: FetchExpensesParams = {}): Promise<Expense
   return api.get<ExpensesResponse>("/expenses", query);
 }
 
-/** Server-side maximum for `limit`. */
-const PAGE_SIZE = 200;
-
-/** Fetch every matching expense, page by page (sequential: the backend 503s on bursts). */
-export async function fetchAllExpenses(
-  params: Omit<FetchExpensesParams, "limit" | "offset"> = {},
-): Promise<ExpensesResponse> {
-  const first = await fetchExpenses({ ...params, limit: PAGE_SIZE });
-  const expenses = [...first.expenses];
-  while (expenses.length < first.total) {
-    const page = await fetchExpenses({ ...params, limit: PAGE_SIZE, offset: expenses.length });
-    if (page.expenses.length === 0) break;
-    expenses.push(...page.expenses);
-  }
-  return { ...first, expenses };
-}
-
 export function deleteExpense(id: string): Promise<DeleteExpenseResponse> {
   return api.delete<DeleteExpenseResponse>(`/expenses/${id}`);
 }

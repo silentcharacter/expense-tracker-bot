@@ -374,3 +374,61 @@ def test_quick_expenses_round_trip_on_the_user_document(firestore_service):
         assert firestore_service.get_transaction(TEST_USER_ID, "missing") is None
     finally:
         firestore_service._db.collection("users").document(str(user.telegram_id)).delete()
+
+
+# ── date-range and trip queries ───────────────────────────────────────────────
+
+def _tx(record_id: str, timestamp: datetime, trip_id: str = "") -> ExpenseRecord:
+    return ExpenseRecord(
+        id=record_id, timestamp=timestamp, trip_id=trip_id, amount_local=1.0,
+        local_currency="USD", amount_base=1.0, base_currency="USD", fx_rate=1.0,
+        category="food", description="x", source=ExpenseSource.text,
+    )
+
+
+@pytest.mark.integration
+def test_date_range_query_uses_user_day_bounds(firestore_service):
+    """Nov 16 in Bangkok is 17:00 UTC Nov 15 (inclusive) to 17:00 UTC Nov 16 (exclusive)."""
+    for record in (
+        _tx("before", datetime(2026, 11, 15, 16, 59, 59)),
+        _tx("first", datetime(2026, 11, 15, 17, 0)),
+        _tx("last", datetime(2026, 11, 16, 16, 59, 59)),
+        _tx("after", datetime(2026, 11, 16, 17, 0)),
+    ):
+        firestore_service.append_transaction(TEST_USER_ID, record)
+    day = date(2026, 11, 16)
+
+    def ids(**kwargs) -> list[str]:
+        return [
+            r.id for r in firestore_service.get_transactions(TEST_USER_ID, tz="Asia/Bangkok", **kwargs)
+        ]
+
+    assert ids(since=day, until=day) == ["last", "first"]
+    assert ids(since=day) == ["after", "last", "first"]
+    assert ids(until=day) == ["last", "first", "before"]
+    assert ids() == ["after", "last", "first", "before"]
+    # The bounds go into the query itself, so other days are never read.
+    assert len(firestore_service._query_transactions(
+        TEST_USER_ID, since=datetime(2026, 11, 16, 17, 0)
+    )) == 1
+
+
+@pytest.mark.integration
+def test_trip_queries(firestore_service):
+    """Trip reads find tagged expenses; "" keeps home ones, including pre-trips documents."""
+    firestore_service.append_transaction(TEST_USER_ID, _tx("home", datetime(2026, 11, 1)))
+    firestore_service.append_transaction(TEST_USER_ID, _tx("a1", datetime(2026, 11, 2), "trip-a"))
+    firestore_service.append_transaction(TEST_USER_ID, _tx("a2", datetime(2026, 11, 5), "trip-a"))
+    firestore_service.append_transaction(TEST_USER_ID, _tx("b1", datetime(2026, 11, 3), "trip-b"))
+    legacy = _tx("legacy", datetime(2026, 11, 4)).to_firestore_dict()
+    del legacy["trip_id"]
+    firestore_service._tx_col(TEST_USER_ID).document("legacy").set(legacy)
+
+    def ids(**kwargs) -> list[str]:
+        return [r.id for r in firestore_service.get_transactions(TEST_USER_ID, tz="UTC", **kwargs)]
+
+    assert ids(trip_id="trip-a") == ["a2", "a1"]
+    assert ids(trip_id="trip-a", since=date(2026, 11, 3)) == ["a2"]
+    assert ids(trip_id="") == ["legacy", "home"]
+    tagged = firestore_service.get_trip_transactions(TEST_USER_ID)
+    assert {r.id for r in tagged} == {"a1", "a2", "b1"}

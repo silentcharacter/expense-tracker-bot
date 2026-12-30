@@ -174,7 +174,7 @@ export function MainPage() {
           onMonthOffsetChange={handleMonthChange}
           onOpenSettings={() => setShowSettings(true)}
           onRefresh={() => void handleRefresh()}
-          isRefreshing={isRefreshing}
+          isRefreshing={isRefreshing || (isLoading && summary !== null)}
         />
 
         {error && !summary ? (
@@ -198,6 +198,11 @@ export function MainPage() {
           </div>
         ) : (
           <>
+            {error && (
+              <p className="text-xs text-center mb-2" style={{ color: "var(--app-text-secondary)" }}>
+                ⚠️ Could not refresh, showing saved data
+              </p>
+            )}
             {summary ? (
               <TotalCard
                 total={summary.total_base}

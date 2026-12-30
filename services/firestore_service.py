@@ -3,8 +3,8 @@
 import logging
 import os
 import uuid as _uuid
-from datetime import date
-from typing import Optional
+from datetime import date, datetime, timedelta
+from typing import Iterable, Optional
 
 from google.cloud import firestore as _fs
 
@@ -111,12 +111,35 @@ class FirestoreService:
             logger.warning("Could not parse deleted transaction: %s", exc)
             return None
 
-    def _get_all_transactions(self, user_id: str) -> list[ExpenseRecord]:
-        docs = list(
-            self._tx_col(user_id)
-            .order_by("timestamp", direction=_fs.Query.DESCENDING)
-            .stream()
-        )
+    def _query_transactions(
+        self,
+        user_id: str,
+        since: Optional[datetime] = None,
+        before: Optional[datetime] = None,
+        trip_id: Optional[str] = None,
+    ) -> list[ExpenseRecord]:
+        """Read transactions with ``since <= timestamp < before``, newest first.
+
+        A non-empty ``trip_id`` reads that trip instead and ignores the bounds:
+        combining both in one query would need a composite index.
+        """
+        query = self._tx_col(user_id)
+        if trip_id:
+            query = query.where(filter=_fs.FieldFilter("trip_id", "==", trip_id))
+        else:
+            if since is not None:
+                query = query.where(filter=_fs.FieldFilter("timestamp", ">=", since))
+            if before is not None:
+                query = query.where(filter=_fs.FieldFilter("timestamp", "<", before))
+            query = query.order_by("timestamp", direction=_fs.Query.DESCENDING)
+        records = self._parse_records(query.stream())
+        if trip_id:
+            records.sort(key=lambda r: r.timestamp, reverse=True)
+        return records
+
+    @staticmethod
+    def _parse_records(docs: Iterable) -> list[ExpenseRecord]:
+        """Convert documents to records, skipping malformed ones."""
         records: list[ExpenseRecord] = []
         for doc in docs:
             try:
@@ -124,6 +147,11 @@ class FirestoreService:
             except Exception:
                 continue
         return records
+
+    def get_trip_transactions(self, user_id: str) -> list[ExpenseRecord]:
+        """Every expense tagged with any trip, in no particular order."""
+        query = self._tx_col(user_id).where(filter=_fs.FieldFilter("trip_id", ">", ""))
+        return self._parse_records(query.stream())
 
     def get_transactions(
         self,
@@ -142,13 +170,20 @@ class FirestoreService:
         zone) so an expense at 00:30 local time lands on the local day, not the
         UTC one. Defaults to the TIMEZONE deployment zone.
         """
-        all_records = self._get_all_transactions(user_id)
+        day_tz = timeutil.resolve_timezone(None) if tz is None else tz
+        all_records = self._query_transactions(
+            user_id,
+            since=timeutil.start_of_day(since, day_tz) if since else None,
+            before=timeutil.start_of_day(until + timedelta(days=1), day_tz) if until else None,
+            trip_id=trip_id,
+        )
 
+        # "" (home only) is filtered here: documents written before trips
+        # existed have no trip_id field, so a Firestore query would miss them.
         if trip_id is not None:
             all_records = [r for r in all_records if r.trip_id == trip_id]
 
         if since or until:
-            day_tz = timeutil.resolve_timezone(None) if tz is None else tz
             filtered = []
             for r in all_records:
                 d = r.local_date(day_tz)

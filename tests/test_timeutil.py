@@ -271,7 +271,7 @@ def test_firestore_date_filter_uses_user_zone() -> None:
     from services.firestore_service import FirestoreService
 
     svc = FirestoreService.__new__(FirestoreService)  # no Firestore client needed
-    svc._get_all_transactions = lambda user_id: _pace_records()
+    svc._query_transactions = lambda user_id, **bounds: _pace_records()
     got = svc.get_transactions("42", since=date(2026, 11, 16), until=date(2026, 11, 16),
                                tz=_user("Asia/Bangkok"))
     assert [r.id for r in got] == ["early"]

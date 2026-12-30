@@ -11,6 +11,7 @@ Deploy command:
 """
 
 import asyncio
+import gzip
 import hmac
 import logging
 import os
@@ -179,6 +180,9 @@ def _handle_cron_route(request, path: str):
     return _jsonify({"error": "not found"}), 404
 
 
+_GZIP_MIN_BYTES = 1024
+
+
 def _handle_api_route(request):
     """Run the async Mini App API handler and add CORS headers to the response."""
     from api.routes import handle_api_request
@@ -197,7 +201,20 @@ def _handle_api_route(request):
     body, status = result[0], result[1]
     if hasattr(body, "headers"):
         body.headers["Access-Control-Allow-Origin"] = "*"
+        _gzip_response(request, body)
     return body, status
+
+
+def _gzip_response(request, response) -> None:
+    """Compress a large JSON body in place when the client accepts gzip."""
+    if not response.is_json or "gzip" not in request.headers.get("Accept-Encoding", ""):
+        return
+    data = response.get_data()
+    if len(data) < _GZIP_MIN_BYTES:
+        return
+    response.set_data(gzip.compress(data, compresslevel=5))
+    response.headers["Content-Encoding"] = "gzip"
+    response.headers["Vary"] = "Accept-Encoding"
 
 
 # ── Telegram webhook secret ───────────────────────────────────────────────────
